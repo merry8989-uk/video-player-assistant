@@ -83,7 +83,6 @@ async function load() {
   S.shortcuts = S.shortcuts || {};
   document.getElementById("autoOpen").checked = !!S.autoOpen;
   document.getElementById("resume").checked = S.resume !== false;
-  document.getElementById("miniOnHide").checked = !!S.miniOnHide;
   document.getElementById("fps").value = S.fps || 30;
   document.getElementById("speed").value = S.speed || 1;
   renderKeys();
@@ -99,7 +98,7 @@ function save() {
 document.addEventListener("DOMContentLoaded", async () => {
   await load();
 
-  ["autoOpen", "resume", "miniOnHide"].forEach((id) => {
+  ["autoOpen", "resume"].forEach((id) => {
     document.getElementById(id).addEventListener("change", (e) => {
       S[id] = e.target.checked;
       save();

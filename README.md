@@ -8,7 +8,7 @@ timestamps, chapter detection and customisable shortcuts.
 No network requests. No remote code. No analytics. No AI model. Everything the extension knows
 lives in `browser.storage.local` on your machine.
 
-Version: **1.0.0**
+Version: **1.0.1**
 
 ---
 
@@ -54,7 +54,7 @@ Chrome / Edge (for testing only): `chrome://extensions` → Developer mode → L
 - Copy the whole caption track with timestamps
 
 ### View modes
-- Picture-in-Picture, with an optional automatic PiP when you switch tabs
+- Picture-in-Picture (button or `p`); the browser only allows this from a real click or keypress
 - Fullscreen, theatre mode (video fills the viewport)
 - Screen dim — everything except the video is darkened
 - Zoom (1x–3x), rotate 90°, mirror
@@ -107,19 +107,20 @@ The extension is a thin control layer. It never re-encodes or proxies your video
    the script draws the active cues into its own overlay, which is what makes styling and the
    offset possible.
 5. **Audio** — boost and balance build `MediaElementSource → GainNode → StereoPanner → destination`.
-6. **Persistence** — settings in `settings`, per-video resume position, markers and notes in
+6. **Audio safety** — the graph stays alive after "Audio FX off": gain 1 and pan 0 keep the sound, because a `MediaElementSource` that gets disconnected or suspended means silence.
+7. **Persistence** — settings in `settings`, per-video resume position, markers and notes in
    `v:<origin+path>`. All in `browser.storage.local`.
-7. **Screenshot / clip** — frame drawn to `<canvas>` → PNG; `captureStream()` + `MediaRecorder` → WebM.
+8. **Screenshot / clip** — frame drawn to `<canvas>` → PNG; `captureStream()` + `MediaRecorder` → WebM.
 
 ### Known limits (by design of the web platform)
 
 | Feature | Limit |
 |---|---|
 | Volume boost / balance | Web Audio silences cross-origin media that does not send CORS headers (most streaming sites). Panel shows a warning and an instant "Audio FX off". |
-| Screenshot / thumbnail preview | Blocked on cross-origin video without CORS — the canvas becomes tainted. |
+| Screenshot / thumbnail preview | Blocked on cross-origin video without CORS — the canvas becomes tainted, so the panel says so instead of failing silently. |
 | Clip recorder | Needs `captureStream()`; DRM (EME) content cannot be captured. Records in real time. |
-| Download / quality | Only works when the page exposes a plain HTTP(S) file. MSE/HLS streams (YouTube, Netflix) cannot be downloaded. |
-| Captions | Sites that render captions in the DOM instead of a `TextTrack` (YouTube) are not picked up by the custom renderer. |
+| Download / quality | Quality switching works when the page lists `<source>` options; a single MSE/HLS stream (YouTube, Netflix) can neither be switched nor downloaded. |
+| Captions | Custom captions are **off by default**. If you turn them on and the chosen track has no cues (sites that draw captions in the DOM, like YouTube), the panel switches native captions back on and tells you. |
 | Audio track switch | Requires `HTMLMediaElement.audioTracks`, which Firefox does not implement — the selector shows a single track there. |
 
 ---

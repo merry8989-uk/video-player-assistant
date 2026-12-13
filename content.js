@@ -9,19 +9,18 @@
   window.__VPA_ACTIVE__ = true;
 
   const api = typeof browser !== "undefined" ? browser : chrome;
-  const VERSION = "1.0.0";
+  const VERSION = "1.0.1";
 
   const DEFAULTS = {
     enabled: true,
     sites: {},
     autoOpen: false,
     resume: true,
-    miniOnHide: false,
     fps: 30,
     speed: 1,
     boost: 100,
     balance: 0,
-    subOn: true,
+    subOn: false,
     subSize: 100,
     subColor: "#ffffff",
     subBg: "rgba(0,0,0,0.75)",
@@ -63,7 +62,7 @@
   let view = { zoom: 1, rot: 0, mirror: false, theatre: false, dim: false };
   let viewOrig = "";
   let audioFx = { ac: null, src: null, gain: null, pan: null, node: null };
-  let preview = { el: null, canvas: null, ok: true, ctx: null };
+  let preview = { el: null, canvas: null, ok: true };
   let lastSave = 0;
   let lastTick = 0;
   let rafId = 0;
@@ -375,7 +374,7 @@
               <button class="b" data-act="mirror">Mirror</button>
               <button class="b" data-act="resetView">Reset</button>
             </div>
-            <div class="row"><label style="min-width:auto"><input type="checkbox" id="miniHide" data-in="miniOnHide"> Tab switch par PiP</label></div>
+            <div class="row"><label style="min-width:auto"><span class="muted">PiP ke liye upar wala button ya <span class="kbd">p</span> dabao</span></label></div>
             <p class="muted">Theatre aur zoom site ke player par CSS lagate hai. Reset dabane par sab wapas original ho jaata hai.</p>
           </section>
 
@@ -606,7 +605,6 @@
       case "vol":
         vid.muted = false;
         vid.volume = Math.min(1, Math.max(0, num));
-        S.boost = S.boost;
         syncVolumeUI();
         break;
       case "boost":
@@ -663,11 +661,8 @@
         applyView();
         refresh();
         break;
-      case "miniOnHide":
-        S.miniOnHide = el.checked;
-        saveSettings();
-        break;
       case "quality":
+        setQuality(num);
         break;
       default:
         break;
@@ -726,12 +721,9 @@
     vid.removeEventListener("volumechange", refresh);
     vid.removeEventListener("texttrackchange", applySubs);
     resetViewStyle();
-    if (audioFx.src) {
-      try {
-        audioFx.src.disconnect();
-      } catch (e) {}
-      audioFx.src = null;
-    }
+    // audio graph ko band mat karo: MediaElementSource lagne ke baad disconnect = silence
+    if (audioFx.gain) audioFx.gain.gain.value = 1;
+    if (audioFx.pan) audioFx.pan.pan.value = 0;
     vid = null;
   }
 
@@ -744,7 +736,6 @@
   }
   function onPlay() {
     refresh();
-    if (S.miniOnHide) requestPipSafe();
   }
 
   function applyResume() {
@@ -876,11 +867,13 @@
   }
 
   function resetAudioFx() {
+    // MediaElementSource ek baar ban jaane ke baad audio hamesha graph se guzarta hai,
+    // isliye context ko suspend karna = permanent silence. Gain 1 + pan 0 = normal awaz.
     if (audioFx.gain) audioFx.gain.gain.value = 1;
     if (audioFx.pan) audioFx.pan.pan.value = 0;
-    if (audioFx.ac && audioFx.ac.state === "running") {
+    if (audioFx.ac && audioFx.ac.state === "suspended") {
       try {
-        audioFx.ac.suspend();
+        audioFx.ac.resume();
       } catch (e) {}
     }
     S.boost = 100;
@@ -968,6 +961,23 @@
         }
       } catch (e) {}
     });
+
+    // agar chuni hui track me cues hi nahi hai (jaise DOM captions wali site),
+    // to user ke captions chup-chaap gayab na ho — native par wapas
+    clearTimeout(applySubs._t);
+    if (S.subOn && !S.subNative) {
+      applySubs._t = setTimeout(() => {
+        if (!S.subOn || S.subNative || !vid) return;
+        const cur = vid.textTracks ? vid.textTracks[subTrack] : null;
+        if (cur && (!cur.cues || cur.cues.length === 0)) {
+          S.subOn = false;
+          S.subNative = true;
+          saveSettings();
+          applySubs();
+          toast("Is track me cues nahi mile — native captions on kar diye");
+        }
+      }, 1500);
+    }
 
     overlay.hidden = !S.subOn || S.subNative;
     overlay.style.fontSize = Math.round(16 * (Number(S.subSize) / 100)) + "px";
@@ -1102,14 +1112,6 @@
       toast("PiP is site par nahi chala: " + e.message);
     }
   }
-  function requestPipSafe() {
-    if (!vid || document.pictureInPictureElement) return;
-    if (document.visibilityState !== "hidden") return;
-    try {
-      const p = vid.requestPictureInPicture();
-      if (p && p.catch) p.catch(() => {});
-    } catch (e) {}
-  }
   function toggleFs() {
     if (!vid) return;
     if (document.fullscreenElement) document.exitFullscreen();
@@ -1233,6 +1235,17 @@
   }
 
   /* ---------------------------------------------------------------- util */
+  function isCrossOriginMedia() {
+    if (!vid) return true;
+    try {
+      const src = vid.currentSrc || vid.src || "";
+      if (!/^https?:/i.test(src)) return true; // blob:/MSE — frames usually tainted
+      return new URL(src).origin !== location.origin;
+    } catch (e) {
+      return true;
+    }
+  }
+
   function screenshot() {
     if (!vid) return;
     try {
@@ -1246,7 +1259,12 @@
         toast("Screenshot save ho gaya");
       }, "image/png");
     } catch (e) {
-      toast("Screenshot block: video doosre domain se hai (CORS). Chrome me hi kaam karega jab site allow kare.");
+      toast(
+        isCrossOriginMedia()
+          ? "Screenshot nahi ban sakta: is site par video doosre domain se aata hai, browser canvas block karta hai (CORS). Same-domain file par chalta hai."
+          : "Screenshot fail: " + e.message,
+        6000
+      );
     }
   }
 
@@ -1262,31 +1280,73 @@
     return out;
   }
 
+  let qualityIdx = 0;
+  let qualitySig = "";
+
   function buildQuality() {
     const sel = $("#quality");
     if (!sel) return;
-    sel.innerHTML = "";
     const list = sourceList();
     if (!list.length) {
-      const o = document.createElement("option");
-      o.textContent = "stream (MSE) — download nahi";
-      sel.appendChild(o);
+      if (qualitySig !== "none") {
+        qualitySig = "none";
+        sel.innerHTML = "";
+        const o = document.createElement("option");
+        o.textContent = "stream (MSE) — badla nahi ja sakta";
+        sel.appendChild(o);
+      }
       sel.disabled = true;
       return;
     }
     sel.disabled = false;
-    list.forEach((s, i) => {
-      const o = document.createElement("option");
-      o.value = i;
-      o.textContent = s.label;
-      sel.appendChild(o);
-    });
+    const sig = list.map((s) => s.url).join("|");
+    if (sig !== qualitySig) {
+      qualitySig = sig;
+      sel.innerHTML = "";
+      list.forEach((s, i) => {
+        const o = document.createElement("option");
+        o.value = String(i);
+        o.textContent = s.label;
+        sel.appendChild(o);
+      });
+    }
+    if (qualityIdx >= list.length) qualityIdx = 0;
+    if (sel.value !== String(qualityIdx)) sel.value = String(qualityIdx);
+  }
+
+  function setQuality(i) {
+    if (!vid) return;
+    const list = sourceList();
+    const s = list[i];
+    if (!s) return;
+    qualityIdx = i;
+    if (s.url === (vid.currentSrc || vid.src)) return;
+    const t = vid.currentTime;
+    const wasPlaying = !vid.paused;
+    try {
+      vid.src = s.url;
+      vid.load();
+      vid.addEventListener(
+        "loadedmetadata",
+        () => {
+          try {
+            vid.currentTime = t;
+          } catch (e) {}
+          if (wasPlaying) vid.play().catch(() => {});
+        },
+        { once: true }
+      );
+      toast("Source: " + s.label);
+    } catch (e) {
+      toast("Source badal nahi paya: " + e.message);
+    }
   }
 
   function downloadSource() {
     if (!vid) return;
     const list = sourceList();
-    const src = (list[0] && list[0].url) || vid.currentSrc || vid.src || "";
+    const picked = list[qualityIdx] || list[0];
+    const src = (picked && picked.url) || vid.currentSrc || vid.src || "";
     if (!/^https?:/i.test(src)) {
       return toast("Yeh stream (blob/MSE) hai — seedha download nahi ho sakta");
     }
@@ -1321,6 +1381,9 @@
       stream = null;
     }
     if (!stream) return toast("Is browser me captureStream available nahi");
+    if (isCrossOriginMedia()) {
+      toast("Dhyan: video doosre domain se hai — recording kaali aa sakti hai ya fail ho sakti hai", 5000);
+    }
     const types = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
     const mime = types.find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || "";
     try {
@@ -1413,8 +1476,6 @@
     if (dm) dm.classList.toggle("on", view.dim);
     const mr = $('[data-act="mirror"]');
     if (mr) mr.classList.toggle("on", view.mirror);
-    const mh = $("#miniHide");
-    if (mh) mh.checked = !!S.miniOnHide;
     buildQuality();
     renderAB();
     renderClip();
@@ -1556,10 +1617,13 @@
   }
 
   function isTyping(e) {
-    const t = e.target;
-    if (!t) return false;
-    const tag = (t.tagName || "").toLowerCase();
-    return tag === "input" || tag === "textarea" || tag === "select" || t.isContentEditable;
+    // shadow DOM ke andar ka event document par retarget hoke host div ban jaata hai,
+    // isliye asli element composedPath se lo
+    const path = e.composedPath ? e.composedPath() : [];
+    const t = path[0] || e.target;
+    if (!t || !t.tagName) return false;
+    const tag = t.tagName.toLowerCase();
+    return tag === "input" || tag === "textarea" || tag === "select" || !!t.isContentEditable;
   }
 
   function onKey(e) {
@@ -1688,9 +1752,6 @@
     });
     mo.observe(document.documentElement, { childList: true, subtree: true });
     setInterval(tryAttach, 3000);
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden" && S.miniOnHide && vid && !vid.paused) requestPipSafe();
-    });
     window.addEventListener("resize", () => {
       if (view.dim) applyDimBox();
     });
