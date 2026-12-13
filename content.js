@@ -9,7 +9,7 @@
   window.__VPA_ACTIVE__ = true;
 
   const api = typeof browser !== "undefined" ? browser : chrome;
-  const VERSION = "1.0.1";
+  const VERSION = "1.0.2";
 
   const DEFAULTS = {
     enabled: true,
@@ -72,6 +72,14 @@
 
   const $ = (sel) => (sh ? sh.querySelector(sel) : null);
   const $$ = (sel) => (sh ? [...sh.querySelectorAll(sel)] : []);
+
+  // innerHTML ke bina HTML se nodes banao (AMO ka UNSAFE_VAR_ASSIGNMENT warning isse nahi aata)
+  function frag(html) {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const f = document.createDocumentFragment();
+    while (doc.body.firstChild) f.appendChild(document.adoptNode(doc.body.firstChild));
+    return f;
+  }
 
   const fmt = (t) => {
     t = Math.max(0, Math.floor(Number(t) || 0));
@@ -271,7 +279,7 @@
     sh.appendChild(style);
 
     const wrap = document.createElement("div");
-    wrap.innerHTML = `
+    wrap.appendChild(frag(`
       <button class="fab" data-act="toggle" title="Video Player Assistant (Alt+A)">VA</button>
       <div class="panel" hidden>
         <div class="head">
@@ -431,7 +439,7 @@
       <div class="dim" hidden></div>
       <div class="toast" hidden></div>
       <canvas class="thumb" hidden></canvas>
-    `;
+    `));
     while (wrap.firstChild) sh.appendChild(wrap.firstChild);
     document.documentElement.appendChild(host);
 
@@ -1032,7 +1040,7 @@
     hits.forEach((c) => {
       const row = document.createElement("div");
       row.className = "item";
-      row.innerHTML = '<span class="t">' + fmt(c.startTime) + '</span><span class="n"></span>';
+      row.replaceChildren(frag('<span class="t">' + fmt(c.startTime) + '</span><span class="n"></span>'));
       row.querySelector(".n").textContent = c.text.replace(/<[^>]+>/g, "");
       row.addEventListener("click", () => {
         if (vid) vid.currentTime = Math.max(0, c.startTime + (Number(S.subOffset) || 0));
@@ -1166,7 +1174,7 @@
     const addRow = (t, label, sub) => {
       const row = document.createElement("div");
       row.className = "item";
-      row.innerHTML = '<span class="t">' + fmt(t) + '</span><span class="n"></span><span class="d"></span>';
+      row.replaceChildren(frag('<span class="t">' + fmt(t) + '</span><span class="n"></span><span class="d"></span>'));
       row.querySelector(".n").textContent = label;
       row.querySelector(".d").textContent = sub || "";
       row.addEventListener("click", () => {
@@ -1194,7 +1202,7 @@
       .forEach((n, i) => {
         const row = document.createElement("div");
         row.className = "item";
-        row.innerHTML = '<span class="t">' + fmt(n.t) + '</span><span class="n"></span><span class="d">del</span>';
+        row.replaceChildren(frag('<span class="t">' + fmt(n.t) + '</span><span class="n"></span><span class="d">del</span>'));
         row.querySelector(".n").textContent = n.text;
         row.querySelector(".n").addEventListener("click", () => {
           if (vid) vid.currentTime = n.t;

@@ -8,9 +8,16 @@ timestamps, chapter detection and customisable shortcuts.
 No network requests. No remote code. No analytics. No AI model. Everything the extension knows
 lives in `browser.storage.local` on your machine.
 
-Version: **1.0.1**
+Version: **1.0.2**
 
 ---
+
+## Data collection
+
+The extension collects and transmits nothing. `manifest.json` declares this with
+`browser_specific_settings.gecko.data_collection_permissions.required = ["none"]`, which Firefox 140+
+shows as "no data collected" in the install prompt. Because that key needs Firefox 140, the manifest
+sets `strict_min_version: 140.0`.
 
 ## Install (development / temporary)
 

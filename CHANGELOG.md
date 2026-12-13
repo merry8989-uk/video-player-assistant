@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.2 — 2026-12-14
+
+AMO validation ke baad:
+
+- **`browser_specific_settings.gecko.data_collection_permissions` add kiya** — `required: ["none"]`.
+  AMO ne 1.0.1 reject kiya tha: "The data_collection_permissions property is required for all new
+  Firefox extensions". Ab install prompt par "no data collected" dikhega. Isi wajah se
+  `strict_min_version` 140.0 kar diya (yeh key Firefox 140+ ki hai).
+- **Chaaron `innerHTML` warnings gaye.** Panel template aur list rows ab `DOMParser` +
+  `DocumentFragment` (`frag()` helper) se bante hai — `web-ext lint` ab 0 errors, 0 warnings.
+
 ## 1.0.1 — 2026-12-14
 
 Audit ke baad fixes:
