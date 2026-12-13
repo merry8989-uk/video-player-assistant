@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Video Player Assistant</title>
+<style>
+  :root { color-scheme: dark; }
+  body { width: 300px; margin: 0; padding: 12px; background: #14161c; color: #e8ecf3;
+         font: 12px/1.45 -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
+  h1 { font-size: 13px; margin: 0 0 2px; }
+  .sub { color: #7c8798; font-size: 10.5px; margin-bottom: 10px; }
+  .box { background: #1b1f27; border: 1px solid #2b3040; border-radius: 9px; padding: 9px; margin-bottom: 9px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0; }
+  .row span { color: #b7c1d0; }
+  button { background: #2f6df6; border: 0; color: #fff; padding: 6px 10px; border-radius: 7px;
+           cursor: pointer; font-size: 11.5px; }
+  button.ghost { background: #222834; border: 1px solid #333a49; color: #dfe6f0; }
+  button:hover { filter: brightness(1.08); }
+  .switch { position: relative; width: 38px; height: 20px; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider { position: absolute; inset: 0; background: #333a49; border-radius: 20px; transition: .15s; cursor: pointer; }
+  .slider:before { content: ""; position: absolute; width: 14px; height: 14px; left: 3px; top: 3px;
+                   background: #fff; border-radius: 50%; transition: .15s; }
+  input:checked + .slider { background: #2f6df6; }
+  input:checked + .slider:before { transform: translateX(18px); }
+  .note { color: #7c8798; font-size: 10px; margin-top: 8px; }
+  .ver { color: #5d6675; font-size: 10px; text-align: center; margin-top: 6px; }
+</style>
+</head>
+<body>
+  <h1>Video Player Assistant</h1>
+  <div class="sub">Local, non-AI player toolkit</div>
+
+  <div class="box">
+    <div class="row">
+      <span>Is site par chalu</span>
+      <label class="switch"><input type="checkbox" id="siteOn"><span class="slider"></span></label>
+    </div>
+    <div class="row">
+      <span>Video mile</span>
+      <span id="vcount">—</span>
+    </div>
+  </div>
+
+  <div class="box">
+    <div class="row">
+      <span>Panel kholo</span>
+      <button id="toggle">Toggle (Alt+A)</button>
+    </div>
+    <div class="row">
+      <span>Shortcuts / settings</span>
+      <button class="ghost" id="opts">Options</button>
+    </div>
+  </div>
+
+  <div class="note">Page reload ke baad hi site on/off badlav lagta hai.</div>
+  <div class="ver" id="ver"></div>
+  <script src="popup.js"></script>
+</body>
+</html>
