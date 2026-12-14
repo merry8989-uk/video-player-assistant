@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.3 — 2026-12-14
+
+- **Naya icon set.** 16 / 32 / 48 / 64 / 96 / 128 / 512 px, 1024 px par banaya gaya set se downscale.
+  Manifest me 16, 32, 48, 96, 128 register hai; 512 AMO listing ke liye `assets/` me.
+- **Listing assets.** `assets/` me 4 screenshots (1280x800, asli UI) aur 3 promo tiles
+  (440x280, 920x680, 1400x560) hai. Details `assets/README.md` me.
+
 ## 1.0.2 — 2026-12-14
 
 AMO validation ke baad:

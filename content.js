@@ -9,7 +9,7 @@
   window.__VPA_ACTIVE__ = true;
 
   const api = typeof browser !== "undefined" ? browser : chrome;
-  const VERSION = "1.0.2";
+  const VERSION = "1.0.3";
 
   const DEFAULTS = {
     enabled: true,
