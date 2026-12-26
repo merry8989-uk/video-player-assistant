@@ -10,7 +10,7 @@
   window.__VPA_ACTIVE__ = true;
 
   const api = typeof browser !== "undefined" ? browser : chrome;
-  const VERSION = "2.0.0";
+  const VERSION = "2.0.1";
 
   const DEFAULTS = {
     enabled: true,
@@ -122,6 +122,7 @@
   let ffHold = 0;
   let ffReset = 0;
   let vsliderEl = null;
+  let mini = { active: false, parent: null, next: null, el: null };
 
   const FF_STEPS = [5, 10, 20, 30, 50];
 
@@ -354,6 +355,15 @@
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
   .dim { position: fixed; z-index: 2147482990; pointer-events: none; box-shadow: 0 0 0 9999px rgba(0,0,0,.78); }
   .thumb { position: fixed; z-index: 2147483003; border: 1px solid #444b5c; border-radius: 6px; background: #000; pointer-events: none; }
+  .mini {
+    position: fixed; right: 16px; bottom: 16px; width: min(380px, 46vw); aspect-ratio: 16 / 9;
+    background: #000; border-radius: 12px; overflow: hidden; display: none;
+    border: 1px solid rgba(255,255,255,.14); box-shadow: 0 16px 44px rgba(0,0,0,.6);
+    pointer-events: auto; z-index: 2147483004;
+  }
+  .mini.show { display: block; }
+  .mini .mini-close { position: absolute; top: 6px; right: 6px; z-index: 2; background: rgba(0,0,0,.62); }
+  .mini video { width: 100% !important; height: 100% !important; }
   `;
 
   /* ------------------------------------------------------------------ UI */
@@ -1104,15 +1114,69 @@
   });
 
   /* ------------------------------------------------------------------ PiP */
+  function toggleMini() {
+    if (!vid) return;
+    if (mini.active) {
+      restoreMini();
+      return;
+    }
+    if (!mini.el) {
+      const el = document.createElement("div");
+      el.className = "mini";
+      el.appendChild(frag('<button class="btn mini-close" title="Band karo">' + ic("close") + "</button>"));
+      el.querySelector(".mini-close").addEventListener("click", restoreMini);
+      $(".layer").appendChild(el);
+      mini.el = el;
+    }
+    mini.parent = vid.parentNode;
+    mini.next = vid.nextSibling;
+    mini.active = true;
+    mini.el.classList.add("show");
+    mini.el.appendChild(vid);
+    vid.style.setProperty("width", "100%", "important");
+    vid.style.setProperty("height", "100%", "important");
+    vid.style.setProperty("position", "static", "important");
+    vid.style.setProperty("inset", "auto", "important");
+    vid.style.setProperty("z-index", "auto", "important");
+    vid.style.setProperty("object-fit", "contain", "important");
+    vid.style.setProperty("background", "#000", "important");
+    vid.style.setProperty("transform", "none", "important");
+    showDock(false);
+    lastRect = "";
+    toast("Mini player");
+  }
+
+  function restoreMini() {
+    if (!mini.active) return;
+    mini.active = false;
+    if (mini.el) mini.el.classList.remove("show");
+    if (vid && mini.parent) {
+      if (mini.next && mini.next.parentNode === mini.parent) mini.parent.insertBefore(vid, mini.next);
+      else mini.parent.appendChild(vid);
+    }
+    if (vid) {
+      if (viewOrig) vid.setAttribute("style", viewOrig);
+      else vid.removeAttribute("style");
+      if (origFilter) vid.style.filter = origFilter;
+      if (brightness !== 1) setBrightness(brightness);
+    }
+    lastRect = "";
+  }
+
   async function togglePiP() {
     if (!vid) return;
+    if (mini.active) {
+      restoreMini();
+      return;
+    }
     try {
       if (document.pictureInPictureElement) {
         await document.exitPictureInPicture();
         return;
       }
-      if (document.pictureInPictureEnabled === false) {
-        toast("Is browser me PiP band hai");
+      // Firefox for Android / purane browser me yeh API hi nahi hoti
+      if (typeof vid.requestPictureInPicture !== "function") {
+        toggleMini();
         return;
       }
       try {
@@ -1121,6 +1185,11 @@
       vid.removeAttribute("disablepictureinpicture");
       await vid.requestPictureInPicture();
     } catch (e) {
+      // API hai par browser ne refuse kiya (DRM / gesture / policy) -> apna mini window
+      if (e && e.name === "NotSupportedError") {
+        toggleMini();
+        return;
+      }
       toast("PiP nahi chala: " + (e && e.message ? e.message : e));
     }
   }
@@ -1499,6 +1568,10 @@
   let lastRect = "";
   function placeStage() {
     if (!vid || !stage) return;
+    if (mini.active) {
+      stage.style.display = "none";
+      return;
+    }
     const r = vid.getBoundingClientRect();
     const w = view.fs ? window.innerWidth : r.width;
     const h = view.fs ? window.innerHeight : r.height;

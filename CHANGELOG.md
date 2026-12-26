@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.1 — 2026-12-26
+
+- **PiP fix.** Firefox Android (aur purane browser) me `video.requestPictureInPicture` hota hi nahi —
+  pehle seedha call hoti thi aur "is not a function" error aata tha. Ab API check hoti hai; na mile
+  to **mini player** khul jaata hai: video 380×212 ke corner window me shift ho jaata hai (chalti
+  rehti hai), close button se wapas apni jagah.
+- `NotSupportedError` par bhi wahi fallback (DRM / policy wale sites).
+
+
 ## 2.0.0 — 2026-12-26
 
 - **Naya UI: sirf icons.** Text buttons hata diye — video par ek patli dock (back, play, forward,
