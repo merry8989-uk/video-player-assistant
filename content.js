@@ -10,7 +10,7 @@
   window.__VPA_ACTIVE__ = true;
 
   const api = typeof browser !== "undefined" ? browser : chrome;
-  const VERSION = "2.0.1";
+  const VERSION = "2.1.0";
 
   const DEFAULTS = {
     enabled: true,
@@ -414,6 +414,7 @@
             <button class="btn" data-tab="subs" title="Subtitles">${ic("subs")}</button>
             <button class="btn" data-tab="notes" title="Notes">${ic("notes")}</button>
             <button class="btn" data-tab="more" title="More tools">${ic("more")}</button>
+            <button class="btn" data-tab="dl" title="Download">${ic("download")}</button>
             <button class="btn" data-tab="keys" title="Shortcuts">${ic("keys")}</button>
             <button class="btn" data-act="closeSheet" title="Band karo" style="margin-left:auto">${ic("close")}</button>
           </div>
@@ -479,6 +480,23 @@
               <div class="row"><span class="muted" id="resumeInfo">Resume: —</span><button class="btn" data-act="resumeClear" title="Resume clear">${ic("trash")}</button></div>
             </section>
 
+            <section data-sec="dl" hidden>
+              <h4>Download</h4>
+              <div class="row">
+                <button class="btn" data-act="dlCurrent" title="Is video ko download karo">${ic("download")}</button>
+                <button class="btn" data-act="dlRefresh" title="List refresh">${ic("loop")}</button>
+                <span class="muted" id="dlInfo">—</span>
+              </div>
+              <div class="list" id="mediaList"></div>
+              <h4 style="margin-top:14px">Page images</h4>
+              <div class="row">
+                <button class="btn" data-act="dlImgScan" title="Page ke images dhoondo">${ic("screenshot")}</button>
+                <button class="btn" data-act="dlImagesAll" title="Sab images download karo">${ic("download")}</button>
+                <span class="muted" id="imgInfo">—</span>
+              </div>
+              <div class="list" id="imgList"></div>
+            </section>
+
             <section data-sec="keys" hidden>
               <h4>Shortcuts</h4>
               <div class="list" id="keysList"></div>
@@ -529,6 +547,10 @@
       $$(".tabs [data-tab]").forEach((b) => b.classList.toggle("on", b === tabBtn));
       $$(".sheet section").forEach((s) => (s.hidden = s.dataset.sec !== sheetTab));
       refresh();
+      if (sheetTab === "dl") {
+        loadMedia();
+        renderPageImages();
+      }
       return;
     }
     const btn = e.target.closest("[data-act]");
@@ -615,6 +637,10 @@
         refresh();
         toast(S.gestures ? "Gestures on" : "Gestures off");
       },
+      dlCurrent: () => downloadCurrent(),
+      dlRefresh: () => loadMedia(),
+      dlImgScan: () => renderPageImages(),
+      dlImagesAll: () => downloadAllImages(),
       resumeClear: () => {
         V.time = 0;
         saveVideoData();
@@ -1318,6 +1344,155 @@
       (V.notes || []).forEach((n) => lines.push("[" + fmt(n.t) + "] " + n.text));
     }
     download(new Blob([lines.join("\n")], { type: "text/plain" }), base + "-notes." + (kind === "md" ? "md" : "txt"));
+  }
+
+  /* ------------------------------------------------------------ download */
+  let mediaItems = [];
+  let pageImages = [];
+
+  function fmtSize(n) {
+    if (!n) return "";
+    if (n > 1048576) return (n / 1048576).toFixed(1) + " MB";
+    if (n > 1024) return Math.round(n / 1024) + " KB";
+    return n + " B";
+  }
+  function shortUrl(u) {
+    try {
+      const x = new URL(u);
+      const f = decodeURIComponent(x.pathname.split("/").filter(Boolean).pop() || "");
+      return (f || x.hostname).slice(0, 46);
+    } catch (e) {
+      return u.slice(0, 46);
+    }
+  }
+  function safeName(url, fallback) {
+    try {
+      const u = new URL(url);
+      const base = decodeURIComponent(u.pathname.split("/").filter(Boolean).pop() || "");
+      const clean = base.replace(/[^\w.\-]+/g, "_").slice(0, 80);
+      if (clean && /\.[a-z0-9]{2,5}$/i.test(clean)) return clean;
+    } catch (e) {}
+    return fallback;
+  }
+
+  async function loadMedia() {
+    try {
+      const r = await api.runtime.sendMessage({ type: "vpa:media" });
+      mediaItems = (r && r.items) || [];
+    } catch (e) {
+      mediaItems = [];
+    }
+    renderMedia();
+  }
+
+  function renderMedia() {
+    const box = $("#mediaList");
+    if (!box) return;
+    box.innerHTML = "";
+    const info = $("#dlInfo");
+    const vids = mediaItems.filter((x) => x.kind === "video" || x.kind === "hls" || x.kind === "dash");
+    if (info) info.textContent = vids.length ? vids.length + " video" : "—";
+    if (!mediaItems.length) {
+      box.appendChild(frag('<div class="item"><span class="n muted">Video chalao, phir list bhar jaayegi</span></div>'));
+      return;
+    }
+    mediaItems.forEach((it) => {
+      const row = document.createElement("div");
+      row.className = "item";
+      row.replaceChildren(frag('<span class="t">' + it.kind + '</span><span class="n"></span>'));
+      row.querySelector(".n").textContent = shortUrl(it.url) + (it.size ? " · " + fmtSize(it.size) : "");
+      row.title = it.url;
+      row.addEventListener("click", () => downloadItem(it));
+      box.appendChild(row);
+    });
+  }
+
+  async function downloadItem(it) {
+    try {
+      if (it.kind === "hls") {
+        toast("HLS download — segments jud rahe hai");
+        const r = await api.runtime.sendMessage({ type: "vpa:hls", url: it.url, filename: safeName(it.url, "video.ts") });
+        if (r && r.ok) toast("Save: " + r.filename + (r.bytes ? " (" + fmtSize(r.bytes) + ")" : ""));
+        else toast("HLS fail: " + ((r && r.error) || "unknown"));
+        return;
+      }
+      if (it.kind === "dash") {
+        toast("DASH (mpd) stream — abhi support nahi");
+        return;
+      }
+      const r = await api.runtime.sendMessage({ type: "vpa:dl", url: it.url, filename: safeName(it.url, "file") });
+      if (r && r.ok) toast("Download: " + (r.filename || ""));
+      else toast("Download fail: " + ((r && r.error) || "unknown"));
+    } catch (e) {
+      toast("Download fail: " + e.message);
+    }
+  }
+
+  function downloadCurrent() {
+    if (!vid) return;
+    const src = vid.currentSrc || vid.src || "";
+    if (/^https?:/i.test(src)) {
+      downloadItem({ url: src, kind: "video" });
+      return;
+    }
+    const pick = mediaItems.find((x) => x.kind === "video" || x.kind === "hls");
+    if (pick) downloadItem(pick);
+    else toast("Stream ka URL nahi mila — video thoda chalao, phir refresh karo");
+  }
+
+  function collectPageImages() {
+    const out = new Set();
+    document.querySelectorAll("img").forEach((img) => {
+      const src = img.currentSrc || img.src;
+      if (src && /^https?:/i.test(src)) out.add(src);
+      const ss = img.getAttribute("srcset");
+      if (ss) {
+        ss.split(",").forEach((p) => {
+          const u = p.trim().split(/\s+/)[0];
+          if (/^https?:/i.test(u)) out.add(u);
+        });
+      }
+    });
+    document.querySelectorAll("picture source").forEach((s) => {
+      const ss = s.getAttribute("srcset");
+      if (ss) {
+        ss.split(",").forEach((p) => {
+          const u = p.trim().split(/\s+/)[0];
+          if (/^https?:/i.test(u)) out.add(u);
+        });
+      }
+    });
+    return [...out];
+  }
+
+  function renderPageImages() {
+    const sniffed = mediaItems.filter((x) => x.kind === "image").map((x) => x.url);
+    pageImages = [...new Set([...collectPageImages(), ...sniffed])].slice(0, 150);
+    const box = $("#imgList");
+    if (!box) return;
+    box.innerHTML = "";
+    const info = $("#imgInfo");
+    if (info) info.textContent = pageImages.length + " image";
+    if (!pageImages.length) {
+      box.appendChild(frag('<div class="item"><span class="n muted">—</span></div>'));
+      return;
+    }
+    pageImages.forEach((u) => {
+      const row = document.createElement("div");
+      row.className = "item";
+      row.replaceChildren(frag('<span class="t">img</span><span class="n"></span>'));
+      row.querySelector(".n").textContent = shortUrl(u);
+      row.title = u;
+      row.addEventListener("click", () => downloadItem({ url: u, kind: "image" }));
+      box.appendChild(row);
+    });
+  }
+
+  function downloadAllImages() {
+    if (!pageImages.length) renderPageImages();
+    if (!pageImages.length) return toast("Koi image nahi mili");
+    pageImages.slice(0, 30).forEach((u, i) => setTimeout(() => downloadItem({ url: u, kind: "image" }), i * 300));
+    toast(pageImages.length + " images download ho rahi hai");
   }
 
   /* ---------------------------------------------------------------- util */

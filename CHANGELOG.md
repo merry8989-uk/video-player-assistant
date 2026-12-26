@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.1.0 — 2026-12-26
+
+- **Naya Download tab (icon).** Background me `webRequest` se har tab ke media URLs pakde jaate hai —
+  video (mp4/webm/mkv…), audio, HLS (m3u8), images. Sheet me list dikhti hai, click karo aur download.
+- **HLS (.m3u8) downloader.** Master playlist se best bandwidth wala variant chunta hai, segments
+  download karke jodta hai, AES-128 encrypted HLS ko WebCrypto se decrypt karta hai, fMP4 (EXT-X-MAP)
+  ko init segment ke saath jodta hai. 600 MB cap, download `downloads` API se hota hai.
+- **Direct file download** ab `downloads.download()` se hota hai (filename site ke URL se).
+- **Images.** Page ke saare `<img>` / srcset / picture images + sniffed images ki list, ek-ek ya
+  "sab download" (30 tak, 300ms gap se).
+- **Download current** — agar video blob/MSE hai to sniffed list me se video/HLS utha leta hai.
+- Manifest: `downloads`, `webRequest` permission aur `host_permissions: <all_urls>`.
+- Jo abhi nahi hota: DASH (.mpd) streams, DRM (Netflix/Prime), SAMPLE-AES HLS.
+
+
 ## 2.0.1 — 2026-12-26
 
 - **PiP fix.** Firefox Android (aur purane browser) me `video.requestPictureInPicture` hota hi nahi —
