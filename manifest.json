@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Video Player Assistant",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "description": "Icon controls on the video itself: gesture seek, brightness and volume, escalating fast-forward, PiP, fullscreen bar with exit and fit/fill, subtitles, notes. Fully local, no AI, no network.",
   "homepage_url": "https://github.com/merry8989-uk/video-player-assistant",
   "browser_specific_settings": {

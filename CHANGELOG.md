@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.5.0 — 2026-12-26
+
+- **Icon = action.** Mini player ke beech wala button ab wahi dikhata hai jo click se hoga:
+  video paused ho to play sign, chal raha ho to pause sign.
+- **Audio placeholder.** Sirf-audio mode me video ki jagah ek card dikhta hai — headphones icon,
+  page ka title aur "Sirf audio chal raha hai". Video wapas karne par card hat jaata hai.
+
 ## 2.4.0 — 2026-12-26
 
 - **Sirf audio mode.** Dock me headphones button — video chhup jaata hai (opacity 0), audio chalta rehta hai.

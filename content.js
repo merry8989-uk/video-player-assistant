@@ -10,7 +10,7 @@
   window.__VPA_ACTIVE__ = true;
 
   const api = typeof browser !== "undefined" ? browser : chrome;
-  const VERSION = "2.4.0";
+  const VERSION = "2.5.0";
 
   const DEFAULTS = {
     enabled: true,
@@ -393,6 +393,15 @@
     box-shadow: 0 10px 30px rgba(0,0,0,.5);
   }
   .audiopill.show { display: flex; }
+  .audioph {
+    position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 6px; pointer-events: none;
+    background: radial-gradient(circle at 50% 45%, #1b2333 0%, #0b0e14 70%); color: #e8ecf3;
+    text-align: center; padding: 10px;
+  }
+  .audioph svg { width: 34px; height: 34px; color: #5b93ff; }
+  .audioph .aph-title { font-size: 14px; font-weight: 600; max-width: 80%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .audioph .aph-sub { font-size: 11px; color: #9aa5b5; }
   .audiopill svg { width: 18px; height: 18px; }
   .audiopill .ap-title { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #cbd5e2; }
   `;
@@ -420,6 +429,11 @@
               <button class="btn" data-act="fitToggle" id="fitBtn" title="Fit / Fill">${ic("fit")}</button>
               <button class="btn" data-act="pip" title="Picture-in-Picture (p)">${ic("pip")}</button>
             </div>
+          </div>
+          <div class="audioph" hidden>
+            <span>${ic("headphones")}</span>
+            <span class="aph-title" id="aphTitle"></span>
+            <span class="aph-sub">Sirf audio chal raha hai</span>
           </div>
           <div class="hud"></div>
           <div class="caption" hidden></div>
@@ -1683,18 +1697,23 @@
   function applyAudioOnly() {
     const pill = $(".audiopill");
     if (!vid || !pill) return;
+    const ph = $(".audioph");
     if (audioOnly) {
       vid.style.setProperty("opacity", "0", "important");
       vid.style.setProperty("pointer-events", "none", "important");
       pill.classList.add("show");
       const t = $("#apTitle");
       if (t) t.textContent = document.title || "Audio";
+      const pt = $("#aphTitle");
+      if (pt) pt.textContent = document.title || "Audio";
+      if (ph) ph.hidden = false;
       vid.play().catch(() => {});
       toast("Sirf audio chal raha hai — video chhupa diya");
     } else {
       vid.style.removeProperty("opacity");
       vid.style.removeProperty("pointer-events");
       pill.classList.remove("show");
+      if (ph) ph.hidden = true;
       toast("Video wapas dikh gaya");
     }
     refresh();
@@ -1918,6 +1937,8 @@
     }
     const apt = $("#apTitle");
     if (apt && audioOnly) apt.textContent = document.title || "Audio";
+    const aph = $("#aphTitle");
+    if (aph && audioOnly) aph.textContent = document.title || "Audio";
     buildQuality();
     renderAB();
     renderClip();
@@ -2290,8 +2311,8 @@
     }
     const mp = $(".mini-play");
     if (mp && vid) {
-      // mini window ke beech: video rukha hai -> pause sign, chal raha hai -> play sign
-      const want = vid.paused ? "pause" : "play";
+      // jo action hoga wahi icon: paused -> play, playing -> pause
+      const want = vid.paused ? "play" : "pause";
       if (mp.dataset.state !== want) {
         mp.dataset.state = want;
         mp.replaceChildren(frag(ic(want)));
