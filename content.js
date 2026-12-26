@@ -10,7 +10,7 @@
   window.__VPA_ACTIVE__ = true;
 
   const api = typeof browser !== "undefined" ? browser : chrome;
-  const VERSION = "2.2.0";
+  const VERSION = "2.3.0";
 
   const DEFAULTS = {
     enabled: true,
@@ -357,13 +357,33 @@
   .thumb { position: fixed; z-index: 2147483003; border: 1px solid #444b5c; border-radius: 6px; background: #000; pointer-events: none; }
   .mini {
     position: fixed; right: 16px; bottom: 16px; width: min(380px, 46vw); aspect-ratio: 16 / 9;
-    background: #000; border-radius: 12px; overflow: hidden; display: none;
+    background: #000; border-radius: 12px; overflow: hidden; display: none; flex-direction: column;
     border: 1px solid rgba(255,255,255,.14); box-shadow: 0 16px 44px rgba(0,0,0,.6);
     pointer-events: auto; z-index: 2147483004;
   }
-  .mini.show { display: block; }
-  .mini .mini-close { position: absolute; top: 6px; right: 6px; z-index: 2; background: rgba(0,0,0,.62); }
-  .mini video { width: 100% !important; height: 100% !important; }
+  .mini.show { display: flex; }
+  .mini.dragging { opacity: .94; }
+  .mini-bar {
+    height: 26px; flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 4px 0 10px; background: rgba(12,14,20,.92); cursor: move; touch-action: none; user-select: none;
+  }
+  .mini-title { font-size: 11px; color: #9aa5b5; letter-spacing: .02em; }
+  .mini-close { width: 22px; height: 22px; }
+  .mini-close svg { width: 13px; height: 13px; }
+  .mini-video { flex: 1 1 auto; min-height: 0; background: #000; overflow: hidden; }
+  .mini video { width: 100% !important; height: 100% !important; display: block; }
+  .mini-play {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: 48px; height: 48px; border-radius: 50%; background: rgba(0,0,0,.55);
+    border: 1px solid rgba(255,255,255,.22); color: #fff; z-index: 3;
+  }
+  .mini-play svg { width: 22px; height: 22px; }
+  .mini-handle {
+    position: absolute; right: 0; bottom: 0; width: 20px; height: 20px; z-index: 3;
+    cursor: nwse-resize; touch-action: none;
+    background: linear-gradient(135deg, transparent 50%, rgba(255,255,255,.38) 50%);
+  }
+  .stage.mini-mode .dock, .stage.mini-mode .topbar { display: none !important; }
   `;
 
   /* ------------------------------------------------------------------ UI */
@@ -1151,8 +1171,18 @@
     if (!mini.el) {
       const el = document.createElement("div");
       el.className = "mini";
-      el.appendChild(frag('<button class="btn mini-close" title="Band karo">' + ic("close") + "</button>"));
+      el.appendChild(
+        frag(
+          '<div class="mini-bar"><span class="mini-title">Mini player</span>' +
+            '<button class="btn mini-close" title="Band karo">' + ic("close") + "</button></div>" +
+            '<div class="mini-video"></div>' +
+            '<button class="btn mini-play" title="Play / Pause">' + ic("play") + "</button>" +
+            '<div class="mini-handle" title="Resize"></div>'
+        )
+      );
       el.querySelector(".mini-close").addEventListener("click", restoreMini);
+      el.querySelector(".mini-play").addEventListener("click", togglePlay);
+      wireMiniDrag(el);
       $(".layer").appendChild(el);
       mini.el = el;
     }
@@ -1160,7 +1190,7 @@
     mini.next = vid.nextSibling;
     mini.active = true;
     mini.el.classList.add("show");
-    mini.el.appendChild(vid);
+    mini.el.querySelector(".mini-video").appendChild(vid);
     vid.style.setProperty("width", "100%", "important");
     vid.style.setProperty("height", "100%", "important");
     vid.style.setProperty("position", "static", "important");
@@ -1172,6 +1202,53 @@
     showDock(false);
     lastRect = "";
     toast("Mini player");
+  }
+
+  function wireMiniDrag(el) {
+    const bar = el.querySelector(".mini-bar");
+    const handle = el.querySelector(".mini-handle");
+    let st = null;
+    const start = (e, mode) => {
+      if (e.button !== 0) return;
+      const r = el.getBoundingClientRect();
+      st = { mode, x0: e.clientX, y0: e.clientY, left: r.left, top: r.top, w: r.width, h: r.height };
+      el.classList.add("dragging");
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    bar.addEventListener("pointerdown", (e) => start(e, "move"));
+    handle.addEventListener("pointerdown", (e) => start(e, "size"));
+    window.addEventListener(
+      "pointermove",
+      (e) => {
+        if (!st) return;
+        if (st.mode === "move") {
+          const nx = clamp(st.left + (e.clientX - st.x0), -st.w + 90, window.innerWidth - 90);
+          const ny = clamp(st.top + (e.clientY - st.y0), 0, window.innerHeight - 40);
+          el.style.left = nx + "px";
+          el.style.top = ny + "px";
+          el.style.right = "auto";
+          el.style.bottom = "auto";
+        } else {
+          const nw = clamp(st.w + (e.clientX - st.x0), 200, window.innerWidth - 16);
+          const nh = clamp(st.h + (e.clientY - st.y0), 112, window.innerHeight - 16);
+          el.style.width = nw + "px";
+          el.style.height = nh + "px";
+          el.style.aspectRatio = "auto";
+        }
+        lastRect = "";
+      },
+      true
+    );
+    window.addEventListener(
+      "pointerup",
+      () => {
+        if (!st) return;
+        st = null;
+        el.classList.remove("dragging");
+      },
+      true
+    );
   }
 
   function restoreMini() {
@@ -1818,10 +1895,18 @@
   let lastRect = "";
   function placeStage() {
     if (!vid || !stage) return;
-    if (mini.active) {
-      stage.style.display = "none";
+    if (mini.active && mini.el) {
+      const mr = mini.el.getBoundingClientRect();
+      stage.classList.add("mini-mode");
+      stage.style.display = "block";
+      stage.style.left = mr.left + "px";
+      stage.style.top = mr.top + "px";
+      stage.style.width = mr.width + "px";
+      stage.style.height = mr.height + "px";
+      lastRect = "";
       return;
     }
+    stage.classList.remove("mini-mode");
     const r = vid.getBoundingClientRect();
     const w = view.fs ? window.innerWidth : r.width;
     const h = view.fs ? window.innerHeight : r.height;
@@ -1871,7 +1956,20 @@
     return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
   }
   function inOurUI(e) {
-    return e.composedPath().some((n) => n && n.classList && (n.classList.contains("layer") || n.classList.contains("btn")));
+    // mini ke andar video par gestures chalne chahiye — sirf buttons/bar/handle block kare
+    return e.composedPath().some(
+      (n) =>
+        n &&
+        n.classList &&
+        (n.classList.contains("btn") ||
+          n.classList.contains("mini-bar") ||
+          n.classList.contains("mini-handle") ||
+          n.classList.contains("mini-play") ||
+          n.classList.contains("dock") ||
+          n.classList.contains("topbar") ||
+          n.classList.contains("sheet") ||
+          n.classList.contains("vslider"))
+    );
   }
   function isSiteControl(e) {
     const t = e.target;
@@ -2113,6 +2211,15 @@
       if (pb.dataset.state !== want) {
         pb.dataset.state = want;
         pb.replaceChildren(frag(ic(want)));
+      }
+    }
+    const mp = $(".mini-play");
+    if (mp && vid) {
+      // mini window ke beech: video rukha hai -> pause sign, chal raha hai -> play sign
+      const want = vid.paused ? "pause" : "play";
+      if (mp.dataset.state !== want) {
+        mp.dataset.state = want;
+        mp.replaceChildren(frag(ic(want)));
       }
     }
   }

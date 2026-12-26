@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.3.0 — 2026-12-26
+
+- **Mini player ab draggable hai.** Upar wali patli bar (title + ✕) pakad ke kahin bhi khiskao — screen ke
+  kinare tak. Position yaad rehti hai.
+- **Resize / zoom.** Neeche right ke kone wale handle se window chhota-bada karo (200px se screen width tak),
+  aspect ratio apne aap adjust hota hai.
+- **Gestures mini me bhi chalte hai.** Swipe = seek, left half upar/neeche = brightness,
+  right half = volume — wahi HUD mini ke upar bhi dikhta hai.
+- **Beech me play/pause button.** Video paused ho to pause sign, chal raha ho to play sign — click karke toggle.
+- Stage (HUD/caption) ab mini ke rectangle par lagta hai; dock aur topbar mini me chhup jaate hai.
+
 ## 2.2.0 — 2026-12-26
 
 - **Bade video downloads.** HLS segments ab OPFS (browser ki disk) me stream hote hai, memory me nahi —
