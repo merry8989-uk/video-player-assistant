@@ -10,7 +10,7 @@
   window.__VPA_ACTIVE__ = true;
 
   const api = typeof browser !== "undefined" ? browser : chrome;
-  const VERSION = "2.3.0";
+  const VERSION = "2.4.0";
 
   const DEFAULTS = {
     enabled: true,
@@ -79,7 +79,8 @@
     download: '<path d="M12 4v11M7 12l5 5 5-5M5 20h14"/>',
     add: '<path d="M12 5v14M5 12h14"/>',
     trash: '<path d="M5 7h14M9 7V5h6v2M7 7l1 12h8l1-12"/>',
-    check: '<path d="M5 12l5 5L20 7"/>'
+    check: '<path d="M5 12l5 5L20 7"/>',
+    headphones: '<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="7" rx="1.5"/><rect x="17" y="14" width="4" height="7" rx="1.5"/>'
   };
   const ic = (n) =>
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
@@ -122,6 +123,7 @@
   let ffHold = 0;
   let ffReset = 0;
   let vsliderEl = null;
+  let audioOnly = false;
   let mini = { active: false, parent: null, next: null, el: null };
 
   const FF_STEPS = [5, 10, 20, 30, 50];
@@ -384,6 +386,15 @@
     background: linear-gradient(135deg, transparent 50%, rgba(255,255,255,.38) 50%);
   }
   .stage.mini-mode .dock, .stage.mini-mode .topbar { display: none !important; }
+  .audiopill {
+    position: fixed; right: 16px; bottom: 16px; z-index: 2147483005; display: none; align-items: center; gap: 8px;
+    max-width: 320px; padding: 8px 10px; border-radius: 999px; background: rgba(12,14,20,.92);
+    border: 1px solid rgba(255,255,255,.14); color: #e8ecf3; font-size: 12px; pointer-events: auto;
+    box-shadow: 0 10px 30px rgba(0,0,0,.5);
+  }
+  .audiopill.show { display: flex; }
+  .audiopill svg { width: 18px; height: 18px; }
+  .audiopill .ap-title { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #cbd5e2; }
   `;
 
   /* ------------------------------------------------------------------ UI */
@@ -420,12 +431,20 @@
             <button class="btn" data-act="speed" title="Speed"><span class="lbl" id="spdLbl">1x</span></button>
             <button class="btn" data-act="vol" title="Volume (video par upar/neeche swipe bhi karo)">${ic("volume")}</button>
             <button class="btn" data-act="bright" title="Brightness (video par swipe)">${ic("brightness")}</button>
+            <button class="btn" data-act="audioOnly" id="aoBtn" title="Sirf audio chalao (video chhupao)">${ic("headphones")}</button>
             <span class="sep"></span>
             <button class="btn" data-act="pip" title="Picture-in-Picture (p)">${ic("pip")}</button>
             <button class="btn" data-act="fs" title="Fullscreen (f)">${ic("fullscreen")}</button>
             <button class="btn" data-act="sheet" title="Settings">${ic("settings")}</button>
           </div>
           <div class="vslider" id="vslider"></div>
+        </div>
+
+        <div class="audiopill">
+          <span class="ap-ic">${ic("headphones")}</span>
+          <span class="ap-title" id="apTitle"></span>
+          <button class="btn" data-act="apPlay" title="Play / Pause">${ic("pause")}</button>
+          <button class="btn" data-act="apClose" title="Video wapas dikhao">${ic("close")}</button>
         </div>
 
         <div class="sheet">
@@ -652,6 +671,9 @@
         renderClip();
       },
       clipRec: () => (clip.rec ? stopClip() : startClip()),
+      audioOnly: () => toggleAudioOnly(),
+      apPlay: () => togglePlay(),
+      apClose: () => toggleAudioOnly(false),
       gestures: () => {
         S.gestures = !S.gestures;
         saveSettings();
@@ -860,12 +882,14 @@
     v.addEventListener("ratechange", refresh);
     v.addEventListener("volumechange", refresh);
     v.addEventListener("texttrackchange", applySubs);
+    v.addEventListener("pause", onPauseBg);
     try {
       v.playbackRate = S.speed || 1;
     } catch (e) {}
     if (S.brightness && S.brightness !== 1) setBrightness(S.brightness);
     applySubs();
     parseChapters();
+    if (audioOnly) applyAudioOnly();
     refresh();
   }
 
@@ -877,6 +901,9 @@
     vid.removeEventListener("ratechange", refresh);
     vid.removeEventListener("volumechange", refresh);
     vid.removeEventListener("texttrackchange", applySubs);
+    vid.removeEventListener("pause", onPauseBg);
+    vid.style.removeProperty("opacity");
+    vid.style.removeProperty("pointer-events");
     resetFsLayout();
     resetBrightness();
     if (audioFx.gain) audioFx.gain.gain.value = 1;
@@ -1647,6 +1674,42 @@
     toast(pageImages.length + " images download ho rahi hai");
   }
 
+  /* ------------------------------------------------------------ audio only */
+  function toggleAudioOnly(on) {
+    audioOnly = on === undefined ? !audioOnly : !!on;
+    applyAudioOnly();
+  }
+
+  function applyAudioOnly() {
+    const pill = $(".audiopill");
+    if (!vid || !pill) return;
+    if (audioOnly) {
+      vid.style.setProperty("opacity", "0", "important");
+      vid.style.setProperty("pointer-events", "none", "important");
+      pill.classList.add("show");
+      const t = $("#apTitle");
+      if (t) t.textContent = document.title || "Audio";
+      vid.play().catch(() => {});
+      toast("Sirf audio chal raha hai — video chhupa diya");
+    } else {
+      vid.style.removeProperty("opacity");
+      vid.style.removeProperty("pointer-events");
+      pill.classList.remove("show");
+      toast("Video wapas dikh gaya");
+    }
+    refresh();
+  }
+
+  function onPauseBg() {
+    // audio-only me tab background me ho aur site pause kar de to wapas chala do
+    if (!audioOnly || !document.hidden || !vid) return;
+    setTimeout(() => {
+      try {
+        if (audioOnly && vid && vid.paused && document.hidden) vid.play().catch(() => {});
+      } catch (e) {}
+    }, 400);
+  }
+
   /* ---------------------------------------------------------------- util */
   function isCrossOriginMedia() {
     if (!vid) return true;
@@ -1843,6 +1906,18 @@
     if (sov) sov.textContent = (S.subOffset > 0 ? "+" : "") + Number(S.subOffset).toFixed(1) + "s";
     const gb = $("#gestBtn");
     if (gb) gb.classList.toggle("on", !!S.gestures);
+    const ao = $("#aoBtn");
+    if (ao) ao.classList.toggle("on", audioOnly);
+    const ap = $('[data-act="apPlay"]');
+    if (ap && vid) {
+      const want = vid.paused ? "play" : "pause";
+      if (ap.dataset.state !== want) {
+        ap.dataset.state = want;
+        ap.replaceChildren(frag(ic(want)));
+      }
+    }
+    const apt = $("#apTitle");
+    if (apt && audioOnly) apt.textContent = document.title || "Audio";
     buildQuality();
     renderAB();
     renderClip();

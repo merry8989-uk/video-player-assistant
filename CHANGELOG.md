@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.4.0 — 2026-12-26
+
+- **Sirf audio mode.** Dock me headphones button — video chhup jaata hai (opacity 0), audio chalta rehta hai.
+  Neeche right me ek chhota audio pill dikhta hai: page ka title, play/pause aur ✕ (video wapas dikhao).
+- **Background me chalta rehta hai.** Tab background me jaane par site video pause kar de to extension
+  use wapas play kar deta hai (audio-only mode me).
+- Video badalne par mode khud lag jaata hai; detach par inline styles saaf ho jaate hai.
+
+
 ## 2.3.0 — 2026-12-26
 
 - **Mini player ab draggable hai.** Upar wali patli bar (title + ✕) pakad ke kahin bhi khiskao — screen ke
