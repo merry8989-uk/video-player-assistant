@@ -10,7 +10,7 @@
   window.__VPA_ACTIVE__ = true;
 
   const api = typeof browser !== "undefined" ? browser : chrome;
-  const VERSION = "2.1.0";
+  const VERSION = "2.2.0";
 
   const DEFAULTS = {
     enabled: true,
@@ -485,6 +485,7 @@
               <div class="row">
                 <button class="btn" data-act="dlCurrent" title="Is video ko download karo">${ic("download")}</button>
                 <button class="btn" data-act="dlRefresh" title="List refresh">${ic("loop")}</button>
+                <button class="btn" data-act="dlAudio" title="Audio me download karo">${ic("volume")}</button>
                 <span class="muted" id="dlInfo">—</span>
               </div>
               <div class="list" id="mediaList"></div>
@@ -639,6 +640,7 @@
       },
       dlCurrent: () => downloadCurrent(),
       dlRefresh: () => loadMedia(),
+      dlAudio: () => downloadAudio(),
       dlImgScan: () => renderPageImages(),
       dlImagesAll: () => downloadAllImages(),
       resumeClear: () => {
@@ -1440,6 +1442,79 @@
     else toast("Stream ka URL nahi mila — video thoda chalao, phir refresh karo");
   }
 
+  async function downloadAudio() {
+    if (!vid) return toast("Koi video nahi mila");
+    // 1. pehle se sniff hua audio file (m4a/mp3)
+    const a = mediaItems.find((x) => x.kind === "audio");
+    if (a) return downloadItem(a);
+
+    // 2. HLS ka audio playlist
+    const h = mediaItems.find((x) => x.kind === "hls");
+    if (h) {
+      try {
+        const info = await api.runtime.sendMessage({ type: "vpa:hls-info", url: h.url });
+        if (info && info.ok) {
+          const audioUrl = info.audio && info.audio.length ? info.audio[0].url : (info.variants || []).find((v) => v.audioOnly) ? (info.variants || []).find((v) => v.audioOnly).url : null;
+          if (audioUrl) {
+            toast("Audio playlist mil gayi — download ho raha hai");
+            const r = await api.runtime.sendMessage({ type: "vpa:hls", url: audioUrl, filename: safeName(audioUrl, "audio.m4a"), audio: true });
+            if (r && r.ok) toast("Save: " + r.filename + (r.bytes ? " (" + fmtSize(r.bytes) + ")" : ""));
+            else toast("Audio fail: " + ((r && r.error) || "unknown"));
+            return;
+          }
+        }
+      } catch (e) {}
+    }
+
+    // 3. fallback: video ke audio track ko real time me record karo
+    return recordAudioFromVideo();
+  }
+
+  let audioRec = null;
+
+  function recordAudioFromVideo() {
+    if (!vid) return;
+    if (audioRec) {
+      if (audioRec.state !== "inactive") audioRec.stop();
+      audioRec = null;
+      return;
+    }
+    let stream;
+    try {
+      stream = vid.captureStream ? vid.captureStream() : vid.mozCaptureStream ? vid.mozCaptureStream() : null;
+    } catch (e) {
+      stream = null;
+    }
+    if (!stream) return toast("captureStream available nahi");
+    const tracks = stream.getAudioTracks();
+    if (!tracks.length) return toast("Is video me audio track nahi mila");
+    const types = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/webm"];
+    const mime = types.find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || "";
+    let rec;
+    try {
+      rec = new MediaRecorder(new MediaStream(tracks), mime ? { mimeType: mime } : undefined);
+    } catch (e) {
+      return toast("Recorder start nahi hua");
+    }
+    const chunks = [];
+    rec.ondataavailable = (e) => {
+      if (e.data && e.data.size) chunks.push(e.data);
+    };
+    rec.onstop = () => {
+      const blob = new Blob(chunks, { type: mime || "audio/webm" });
+      download(blob, ((document.title || "audio").slice(0, 50).replace(/[^\w\- ]+/g, "") || "audio").trim() + ".webm");
+      audioRec = null;
+      toast("Audio save ho gaya");
+    };
+    audioRec = rec;
+    rec.start(1000);
+    vid.play().catch(() => {});
+    toast("Audio record ho raha hai — video chalne do (dobara dabao to rukega)", 5000);
+    vid.addEventListener("ended", () => {
+      if (audioRec && audioRec.state !== "inactive") audioRec.stop();
+    }, { once: true });
+  }
+
   function collectPageImages() {
     const out = new Set();
     document.querySelectorAll("img").forEach((img) => {
@@ -2095,6 +2170,8 @@
           reply({ ok: true, open: sheetOpen, videos: document.querySelectorAll("video").length });
         } else if (msg && msg.type === "vpa:status") {
           reply({ ok: true, videos: document.querySelectorAll("video").length, version: VERSION });
+        } else if (msg && msg.type === "vpa:progress") {
+          toast(msg.text, 3000);
         }
         return true;
       });

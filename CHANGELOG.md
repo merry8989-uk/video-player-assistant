@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.2.0 — 2026-12-26
+
+- **Bade video downloads.** HLS segments ab OPFS (browser ki disk) me stream hote hai, memory me nahi —
+  isliye 600 MB ka cap hat gaya, ab 8 GB tak. Download ke waqt "HLS 12/240" progress toast aata hai.
+  OPFS na ho to purana in-memory 600 MB path chalta hai.
+- **Audio me download.** Download tab me naya audio button:
+  1. pehle sniffed audio file (m4a/mp3) — direct
+  2. HLS me alag audio playlist ho (`EXT-X-MEDIA:TYPE=AUDIO`) to wahi segments download hote hai
+  3. warna video ke audio track ko MediaRecorder se real time record karke `.webm` (opus) save hota hai
+- Background me `vpa:hls-info` message: master playlist ke variants aur audio playlists batata hai.
+
+
 ## 2.1.0 — 2026-12-26
 
 - **Naya Download tab (icon).** Background me `webRequest` se har tab ke media URLs pakde jaate hai —

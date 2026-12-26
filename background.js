@@ -139,7 +139,8 @@ function hexToBytes(hex) {
   return out;
 }
 
-const MAX_HLS_BYTES = 600 * 1024 * 1024;
+const MAX_MEM_BYTES = 600 * 1024 * 1024;
+const MAX_DISK_BYTES = 8 * 1024 * 1024 * 1024;
 
 async function fetchText(url) {
   const r = await fetch(url, { credentials: "include" });
@@ -147,25 +148,81 @@ async function fetchText(url) {
   return r.text();
 }
 
-async function downloadHls(url, filename) {
+function parseMaster(text, baseUrl) {
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const variants = [];
+  const audio = [];
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (l.startsWith("#EXT-X-MEDIA") && /TYPE=AUDIO/.test(l)) {
+      const u = l.match(/URI="([^"]+)"/);
+      if (u) audio.push({ url: new URL(u[1], baseUrl).href, name: (l.match(/NAME="([^"]*)"/) || [])[1] || "audio" });
+    } else if (l.startsWith("#EXT-X-STREAM-INF")) {
+      const next = lines.slice(i + 1).find((x) => x && !x.startsWith("#"));
+      if (!next) continue;
+      const bw = Number((l.match(/BANDWIDTH=(\d+)/) || [])[1] || 0);
+      const res = (l.match(/RESOLUTION=(\d+x\d+)/) || [])[1] || "";
+      const codecs = (l.match(/CODECS="([^"]*)"/) || [])[1] || "";
+      const audioOnly = codecs && !/avc|hvc|hev|vp0?8|vp0?9|av01/i.test(codecs);
+      variants.push({ url: new URL(next, baseUrl).href, bandwidth: bw, resolution: res, codecs, audioOnly: !!audioOnly });
+    }
+  }
+  return { variants, audio };
+}
+
+async function hlsInfo(url) {
+  const text = await fetchText(url);
+  if (!/#EXT-X-STREAM-INF/.test(text)) {
+    return { ok: true, master: false, variants: [{ url, bandwidth: 0, resolution: "", audioOnly: false }], audio: [] };
+  }
+  const info = parseMaster(text, url);
+  return { ok: true, master: true, variants: info.variants, audio: info.audio };
+}
+
+/* OPFS: segment disk par likho, memory me nahi — isliye bade video bhi chalte hai */
+async function openOpfsWriter() {
+  try {
+    if (!navigator.storage || !navigator.storage.getDirectory) return null;
+    const root = await navigator.storage.getDirectory();
+    const name = "vpa-" + Date.now() + ".part";
+    const fh = await root.getFileHandle(name, { create: true });
+    const w = await fh.createWritable();
+    return { fh, w, root, name };
+  } catch (e) {
+    return null;
+  }
+}
+
+async function downloadHls(url, filename, opts) {
+  opts = opts || {};
   let base = url;
   let text = await fetchText(base);
+
+  // master playlist: best video variant, ya audio playlist (opts.audio)
   if (/#EXT-X-STREAM-INF/.test(text)) {
-    const lines = text.split(/\r?\n/);
-    let best = null;
-    let bestBw = -1;
-    for (let i = 0; i < lines.length; i++) {
-      if (!lines[i].startsWith("#EXT-X-STREAM-INF")) continue;
-      const m = lines[i].match(/BANDWIDTH=(\d+)/);
-      const bw = m ? Number(m[1]) : 0;
-      const next = lines.slice(i + 1).find((l) => l.trim() && !l.startsWith("#"));
-      if (next && bw > bestBw) {
-        bestBw = bw;
-        best = next.trim();
+    const info = parseMaster(text, base);
+    if (opts.audio) {
+      if (info.audio.length) {
+        base = info.audio[0].url;
+        text = await fetchText(base);
+      } else {
+        const a = info.variants.find((v) => v.audioOnly);
+        if (a) {
+          base = a.url;
+          text = await fetchText(base);
+        } else {
+          throw new Error("is stream me alag audio playlist nahi hai");
+        }
       }
-    }
-    if (best) {
-      base = new URL(best, base).href;
+    } else {
+      let best = null;
+      for (const v of info.variants) {
+        if (v.audioOnly) continue;
+        if (!best || v.bandwidth > best.bandwidth) best = v;
+      }
+      if (!best) best = info.variants[0];
+      if (!best) throw new Error("koi variant nahi mila");
+      base = best.url;
       text = await fetchText(base);
     }
   }
@@ -186,7 +243,7 @@ async function downloadHls(url, filename) {
         keyUri = new URL(u[1], base).href;
         const iv = l.match(/IV=0x([0-9a-fA-F]+)/);
         ivHex = iv ? iv[1] : null;
-      } else {
+      } else if (!m || m[1] !== "NONE") {
         keyUri = null;
       }
     } else if (l.startsWith("#EXT-X-MAP")) {
@@ -205,12 +262,21 @@ async function downloadHls(url, filename) {
     cryptoKey = await crypto.subtle.importKey("raw", kb, { name: "AES-CBC" }, false, ["decrypt"]);
   }
 
-  const parts = [];
+  const opfs = await openOpfsWriter();
+  const memParts = [];
   let total = 0;
+  const cap = opfs ? MAX_DISK_BYTES : MAX_MEM_BYTES;
+
+  const write = async (chunk) => {
+    total += chunk.length;
+    if (total > cap) throw new Error(opfs ? "8 GB se bada — rok diya" : "600 MB se bada — OPFS available nahi");
+    if (opfs) await opfs.w.write(chunk);
+    else memParts.push(chunk);
+  };
+
   if (mapUri) {
     const init = new Uint8Array(await (await fetch(mapUri, { credentials: "include" })).arrayBuffer());
-    parts.push(init);
-    total += init.length;
+    await write(init);
   }
   for (let i = 0; i < segs.length; i++) {
     const buf = new Uint8Array(await (await fetch(segs[i], { credentials: "include" })).arrayBuffer());
@@ -224,25 +290,44 @@ async function downloadHls(url, filename) {
       }
       data = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-CBC", iv }, cryptoKey, buf));
     }
-    parts.push(data);
-    total += data.length;
-    if (total > MAX_HLS_BYTES) throw new Error("600 MB se bada — beech me rok diya");
+    await write(data);
+    if (i % 5 === 0 || i === segs.length - 1) {
+      try {
+        api.tabs.sendMessage(tabIdOfLastRequest, { type: "vpa:progress", text: "HLS " + (i + 1) + "/" + segs.length });
+      } catch (e) {}
+    }
   }
 
   const isFmp4 = !!mapUri;
-  const blob = new Blob(parts, { type: isFmp4 ? "video/mp4" : "video/mp2t" });
-  const blobUrl = URL.createObjectURL(blob);
-  const name = filename || safeName(url, "video." + (isFmp4 ? "mp4" : "ts"));
+  let blobUrl;
+  if (opfs) {
+    await opfs.w.close();
+    const file = await opfs.fh.getFile();
+    blobUrl = URL.createObjectURL(file);
+  } else {
+    blobUrl = URL.createObjectURL(new Blob(memParts, { type: isFmp4 ? "video/mp4" : "video/mp2t" }));
+  }
+  const name = filename || safeName(url, (opts.audio ? "audio." : "video.") + (isFmp4 ? "mp4" : "ts"));
   const id = await api.downloads.download({ url: blobUrl, filename: name, saveAs: false });
-  setTimeout(() => URL.revokeObjectURL(blobUrl), 180000);
-  return { ok: true, id, filename: name, bytes: total, segments: segs.length };
+  setTimeout(async () => {
+    URL.revokeObjectURL(blobUrl);
+    if (opfs) {
+      try {
+        await opfs.root.removeEntry(opfs.name);
+      } catch (e) {}
+    }
+  }, 180000);
+  return { ok: true, id, filename: name, bytes: total, segments: segs.length, disk: !!opfs };
 }
+
+let tabIdOfLastRequest = -1;
 
 /* ========================================================== messages */
 
 api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || !msg.type) return;
   const tabId = sender && sender.tab ? sender.tab.id : -1;
+  tabIdOfLastRequest = tabId;
 
   if (msg.type === "vpa:media") {
     const items = (mediaByTab.get(tabId) || []).slice().sort((a, b) => b.ts - a.ts);
@@ -256,8 +341,15 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     );
     return true;
   }
+  if (msg.type === "vpa:hls-info") {
+    hlsInfo(msg.url).then(
+      (r) => sendResponse(r),
+      (e) => sendResponse({ ok: false, error: e && e.message ? e.message : String(e) })
+    );
+    return true;
+  }
   if (msg.type === "vpa:hls") {
-    downloadHls(msg.url, msg.filename).then(
+    downloadHls(msg.url, msg.filename, { audio: !!msg.audio }).then(
       (r) => sendResponse(r),
       (e) => sendResponse({ ok: false, error: e && e.message ? e.message : String(e) })
     );
