@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Video Player Assistant",
-  "version": "1.0.3",
-  "description": "Non-AI video player toolkit: speed, A-B repeat, volume boost, subtitle styling and offset, PiP, screenshot, clip recorder, notes, chapters and custom shortcuts. Fully local, no network.",
+  "version": "2.0.0",
+  "description": "Icon controls on the video itself: gesture seek, brightness and volume, escalating fast-forward, PiP, fullscreen bar with exit and fit/fill, subtitles, notes. Fully local, no AI, no network.",
   "homepage_url": "https://github.com/merry8989-uk/video-player-assistant",
   "browser_specific_settings": {
     "gecko": {
@@ -40,7 +40,7 @@
         "content.js"
       ],
       "run_at": "document_idle",
-      "all_frames": false
+      "all_frames": true
     }
   ],
   "action": {

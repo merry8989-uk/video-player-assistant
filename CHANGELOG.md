@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.0.0 — 2026-12-26
+
+- **Naya UI: sirf icons.** Text buttons hata diye — video par ek patli dock (back, play, forward,
+  speed badge, volume, brightness, PiP, fullscreen, settings) jo hover par aati hai aur 2.6s me chhup jaati hai.
+- **Video par gestures.** Horizontal swipe = seek (HUD me +4s · 0:05), left half par upar/neeche =
+  brightness (CSS filter 20%–250%), right half par upar/neeche = volume, double tap left/right = ∓10s,
+  long press = 2x speed, single tap = controls dikhao.
+- **Escalating fast-forward/back.** Button dabate raho ya baar-baar dabao: 5 → 10 → 20 → 30 → 50 second.
+- **Fullscreen bar.** Upar left me exit (X), right me fit/fill toggle + PiP. Fullscreen hamara hai
+  (documentElement) isliye overlay fullscreen me bhi dikhta hai.
+- **PiP fix.** `disablepictureinpicture` attribute hata kar request karta hai, `pictureInPictureEnabled`
+  check karta hai, aur asli error toast me dikhata hai.
+- **Har frame par video detection.** `all_frames: true` (iframe wale players bhi), shadow DOM ke andar
+  ke video bhi dhoondhta hai, aur stage sirf video ke rectangle par lagta hai — page ke baaki hisse par nahi.
+- **Audio track select hata diya** (Firefox me `audioTracks` API hi nahi hai, wo row bekaar thi).
+
+
 ## 1.0.3 — 2026-12-14
 
 - **Naya icon set.** 16 / 32 / 48 / 64 / 96 / 128 / 512 px, 1024 px par banaya gaya set se downscale.

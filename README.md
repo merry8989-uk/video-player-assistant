@@ -34,6 +34,19 @@ Chrome / Edge (for testing only): `chrome://extensions` → Developer mode → L
 
 ---
 
+
+## v2 — controls on the video
+
+- **Icon-only dock** that appears over the video (hover) — no text labels, only tooltips.
+- **Gestures on the video**: swipe left/right = seek, swipe up/down on left half = brightness,
+  right half = volume, double tap left/right = -10s / +10s, long press = 2x speed, single tap = show controls.
+- **Escalating fast-forward**: hold (or tap repeatedly) the forward/back button — 5s, 10s, 20s, 30s, 50s.
+- **Fullscreen bar**: exit (X) top-left, fit/fill toggle and PiP top-right.
+- **PiP** now strips `disablepictureinpicture` and reports the real error if the browser refuses.
+- **Every frame**: `all_frames: true` so the panel appears where the video actually lives (iframes too),
+  and the stage only covers the video rectangle — never the rest of the page.
+- **Brightness** is a CSS filter on the video (0.2x–2.5x), saved per session.
+
 ## Features
 
 ### Playback control

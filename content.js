@@ -1,7 +1,8 @@
 /* ==========================================================================
-   Video Player Assistant — content script
-   A non-AI, local-only toolkit layered over any HTML5 <video> element.
-   No network calls, no remote code, no data leaves the browser.
+   Video Player Assistant v2 — content script
+   Icon-only controls that sit ON the video, gesture layer (seek / brightness /
+   volume / speed), escalating fast-forward, fullscreen bar with exit + fit/fill.
+   Non-AI, fully local: no network calls, no remote code.
    ========================================================================== */
 (() => {
   "use strict";
@@ -9,7 +10,7 @@
   window.__VPA_ACTIVE__ = true;
 
   const api = typeof browser !== "undefined" ? browser : chrome;
-  const VERSION = "1.0.3";
+  const VERSION = "2.0.0";
 
   const DEFAULTS = {
     enabled: true,
@@ -24,9 +25,11 @@
     subSize: 100,
     subColor: "#ffffff",
     subBg: "rgba(0,0,0,0.75)",
-    subPos: 8,
+    subPos: 12,
     subOffset: 0,
     subNative: false,
+    gestures: true,
+    brightness: 1,
     shortcuts: {
       togglePanel: "Alt+A",
       playPause: "k",
@@ -46,6 +49,43 @@
     }
   };
 
+  /* ---------------------------------------------------------------- icons */
+  const ICON = {
+    play: '<path d="M8 5v14l11-7z" fill="currentColor" stroke="none"/>',
+    pause: '<path d="M6 5h4v14H6zM14 5h4v14h-4z" fill="currentColor" stroke="none"/>',
+    back: '<path d="M11 6v12L3 12zM13 6h2v12h-2z" fill="currentColor" stroke="none"/>',
+    fwd: '<path d="M13 6v12l8-6zM9 6h2v12H9z" fill="currentColor" stroke="none"/>',
+    volume: '<path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor" stroke="none"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/>',
+    mute: '<path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor" stroke="none"/><path d="M17 9l5 6M22 9l-5 6"/>',
+    brightness: '<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>',
+    pip: '<rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="11" width="7" height="5" rx="1" fill="currentColor" stroke="none"/>',
+    fullscreen: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+    exit: '<path d="M6 6l12 12M18 6L6 18"/>',
+    fit: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 10h8M8 14h8"/>',
+    fill: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18M3 15h18"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>',
+    subs: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 12h4M13 12h4M7 15h6"/>',
+    notes: '<path d="M4 20h4l10-10-4-4L4 16z"/><path d="M13 6l4 4"/>',
+    ab: '<path d="M6 7v10M18 7v10"/><path d="M6 12h12"/>',
+    more: '<circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/>',
+    keys: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/>',
+    close: '<path d="M6 6l12 12M18 6L6 18"/>',
+    speed: '<path d="M12 13l4-4"/><path d="M4 18a8 8 0 1 1 16 0"/>',
+    frameBack: '<path d="M6 5v14M18 5l-8 7 8 7z"/>',
+    frameFwd: '<path d="M18 5v14M6 5l8 7-8 7z"/>',
+    loop: '<path d="M17 2l3 3-3 3M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3M20 13v2a4 4 0 0 1-4 4H4"/>',
+    screenshot: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="12" cy="12" r="3"/>',
+    clip: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M9 10v4l4-2z" fill="currentColor" stroke="none"/>',
+    download: '<path d="M12 4v11M7 12l5 5 5-5M5 20h14"/>',
+    add: '<path d="M12 5v14M5 12h14"/>',
+    trash: '<path d="M5 7h14M9 7V5h6v2M7 7l1 12h8l1-12"/>',
+    check: '<path d="M5 12l5 5L20 7"/>'
+  };
+  const ic = (n) =>
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+    (ICON[n] || "") +
+    "</svg>";
+
   /* ---------------------------------------------------------------- state */
   const clone = (o) => JSON.parse(JSON.stringify(o));
   let S = clone(DEFAULTS);
@@ -54,26 +94,40 @@
   let vid = null;
   let host = null;
   let sh = null;
-  let panelOpen = false;
-  let tab = "play";
+  let stage = null;
+  let dock = null;
+  let topbar = null;
+  let hudEl = null;
+  let sheet = null;
+  let sheetOpen = false;
+  let sheetTab = "speed";
   let chapters = [];
   let ab = { a: null, b: null };
   let clip = { a: null, b: null, rec: null, chunks: [] };
-  let view = { zoom: 1, rot: 0, mirror: false, theatre: false, dim: false };
+  let view = { fs: false, fit: "contain" };
   let viewOrig = "";
+  let origFilter = "";
+  let brightness = 1;
   let audioFx = { ac: null, src: null, gain: null, pan: null, node: null };
   let preview = { el: null, canvas: null, ok: true };
+  let subTrack = -1;
   let lastSave = 0;
   let lastTick = 0;
   let rafId = 0;
-  let seeking = false;
-  let subTrack = -1;
   let resumed = false;
+  let dockTimer = 0;
+  let dockPinned = false;
+  let hudTimer = 0;
+  let ffIdx = 0;
+  let ffHold = 0;
+  let ffReset = 0;
+  let vsliderEl = null;
+
+  const FF_STEPS = [5, 10, 20, 30, 50];
 
   const $ = (sel) => (sh ? sh.querySelector(sel) : null);
   const $$ = (sel) => (sh ? [...sh.querySelectorAll(sel)] : []);
 
-  // innerHTML ke bina HTML se nodes banao (AMO ka UNSAFE_VAR_ASSIGNMENT warning isse nahi aata)
   function frag(html) {
     const doc = new DOMParser().parseFromString(html, "text/html");
     const f = document.createDocumentFragment();
@@ -88,7 +142,6 @@
     const s = t % 60;
     return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0");
   };
-
   const toSec = (str) => {
     const p = String(str).trim().split(":").map(Number);
     if (p.some((n) => isNaN(n))) return NaN;
@@ -96,6 +149,7 @@
     if (p.length === 2) return p[0] * 60 + p[1];
     return p[0];
   };
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
   /* -------------------------------------------------------------- storage */
   async function loadSettings() {
@@ -124,9 +178,8 @@
   }
   async function loadVideoData() {
     try {
-      const key = "v:" + vkey;
-      const got = await api.storage.local.get(key);
-      V = Object.assign({ time: 0, marks: [], notes: [] }, got[key] || {});
+      const got = await api.storage.local.get("v:" + vkey);
+      V = Object.assign({ time: 0, marks: [], notes: [] }, got["v:" + vkey] || {});
     } catch (e) {
       V = { time: 0, marks: [], notes: [] };
     }
@@ -136,7 +189,6 @@
       api.storage.local.set({ ["v:" + vkey]: V });
     } catch (e) {}
   }
-
   function videoKey() {
     const u = new URL(location.href);
     const p = new URLSearchParams(u.search);
@@ -157,29 +209,22 @@
 
   /* ---------------------------------------------------------------- toast */
   let toastTimer = 0;
-  function toast(msg, actionLabel, actionCb, ms) {
+  function toast(msg, ms) {
     const el = $(".toast");
     if (!el) return;
-    el.innerHTML = "";
-    const span = document.createElement("span");
-    span.textContent = msg;
-    el.appendChild(span);
-    if (actionLabel && actionCb) {
-      const b = document.createElement("button");
-      b.textContent = actionLabel;
-      b.addEventListener("click", () => {
-        try {
-          actionCb();
-        } catch (e) {}
-        el.hidden = true;
-      });
-      el.appendChild(b);
-    }
-    el.hidden = false;
+    el.textContent = msg;
+    el.classList.add("show");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => (el.hidden = true), ms || 4200);
+    toastTimer = setTimeout(() => el.classList.remove("show"), ms || 3500);
   }
-
+  function hud(text) {
+    if (!hudEl) return;
+    hudEl.innerHTML = "";
+    hudEl.appendChild(frag(text));
+    hudEl.classList.add("show");
+    clearTimeout(hudTimer);
+    hudTimer = setTimeout(() => hudEl.classList.remove("show"), 800);
+  }
   function download(blob, name) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -193,83 +238,126 @@
       a.remove();
     }, 4000);
   }
+  function copy(txt) {
+    try {
+      navigator.clipboard.writeText(txt).then(
+        () => toast("Copy ho gaya"),
+        () => toast("Copy fail — permission nahi mili")
+      );
+    } catch (e) {
+      toast("Copy fail");
+    }
+  }
 
-  /* ------------------------------------------------------------ shadow UI */
+  /* ------------------------------------------------------------------ CSS */
   const CSS = `
   :host { all: initial; }
   * { box-sizing: border-box; font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
-  .fab {
-    position: fixed; right: 14px; bottom: 84px; z-index: 2147483000;
-    width: 40px; height: 40px; border-radius: 10px; border: 1px solid #3a3f4b;
-    background: #14161c; color: #e8ecf3; font-size: 12px; font-weight: 700;
-    letter-spacing: .5px; cursor: pointer; opacity: .55; transition: opacity .15s;
-    pointer-events: auto;
+  .layer { position: fixed; inset: 0; pointer-events: none; z-index: 2147483000; }
+  .stage { position: absolute; pointer-events: none; overflow: hidden; }
+  .stage svg { width: 18px; height: 18px; display: block; }
+
+  .dock {
+    position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%) translateY(6px);
+    display: flex; align-items: center; gap: 2px; padding: 5px 6px;
+    background: rgba(12,14,20,.78); border: 1px solid rgba(255,255,255,.10);
+    border-radius: 999px; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    opacity: 0; visibility: hidden; transition: opacity .16s, transform .16s, visibility .16s;
+    pointer-events: auto; white-space: nowrap;
   }
-  .fab:hover { opacity: 1; }
-  .panel {
-    position: fixed; right: 14px; bottom: 132px; z-index: 2147483001;
-    width: 340px; max-height: 76vh; display: flex; flex-direction: column;
-    background: #14161c; color: #e8ecf3; border: 1px solid #333844;
-    border-radius: 12px; box-shadow: 0 12px 40px rgba(0,0,0,.55);
-    pointer-events: auto; overflow: hidden; font-size: 12px;
+  .dock.show { opacity: 1; visibility: visible; transform: translateX(-50%) translateY(0); }
+  .btn {
+    width: 32px; height: 32px; display: grid; place-items: center; border: 0; padding: 0;
+    background: transparent; color: #e8ecf3; border-radius: 50%; cursor: pointer;
+    transition: background .12s, color .12s; user-select: none;
   }
-  .head { display: flex; align-items: center; justify-content: space-between;
-    padding: 9px 10px; background: #1b1f27; border-bottom: 1px solid #2b3040; }
-  .ttl { font-weight: 600; font-size: 12px; }
-  .ttl em { color: #7c8798; font-style: normal; font-weight: 400; font-size: 10px; margin-left: 4px; }
-  .x { background: none; border: 0; color: #9aa5b5; font-size: 14px; cursor: pointer; padding: 2px 4px; }
-  .x:hover { color: #fff; }
-  .tabs { display: flex; flex-wrap: wrap; gap: 2px; padding: 6px; background: #171b22; border-bottom: 1px solid #2b3040; }
-  .tabs button { flex: 1 1 auto; padding: 4px 6px; font-size: 10.5px; border-radius: 6px;
-    border: 1px solid transparent; background: #222834; color: #b7c1d0; cursor: pointer; }
-  .tabs button.on { background: #2f6df6; border-color: #2f6df6; color: #fff; }
-  .body { padding: 8px 10px 12px; overflow-y: auto; }
-  .sec { display: none; }
-  .sec.on { display: block; }
-  .row { display: flex; align-items: center; gap: 6px; margin: 6px 0; flex-wrap: wrap; }
-  .row > label { min-width: 74px; color: #9aa5b5; font-size: 11px; }
-  button.b { padding: 5px 8px; border-radius: 6px; border: 1px solid #333a49;
-    background: #222834; color: #dfe6f0; cursor: pointer; font-size: 11px; }
-  button.b:hover { background: #2b3341; }
-  button.b.on { background: #2f6df6; border-color: #2f6df6; color: #fff; }
-  button.b:disabled { opacity: .45; cursor: not-allowed; }
-  input[type=range] { flex: 1; min-width: 90px; accent-color: #2f6df6; }
-  input[type=text], input[type=number], select, textarea {
-    background: #0f1218; color: #e8ecf3; border: 1px solid #333a49;
-    border-radius: 6px; padding: 4px 6px; font-size: 11px; }
-  input[type=color] { width: 34px; height: 24px; background: none; border: 1px solid #333a49; border-radius: 6px; padding: 0; }
-  .val { min-width: 44px; text-align: right; color: #cbd5e2; font-variant-numeric: tabular-nums; font-size: 11px; }
-  .muted { color: #7c8798; font-size: 10.5px; line-height: 1.45; }
-  .list { max-height: 150px; overflow-y: auto; border: 1px solid #262c38; border-radius: 8px; margin-top: 6px; }
-  .item { display: flex; gap: 6px; align-items: center; padding: 5px 7px; border-bottom: 1px solid #1f242e; cursor: pointer; }
-  .item:last-child { border-bottom: 0; }
-  .item:hover { background: #1d2330; }
-  .item .t { color: #6ea8ff; font-variant-numeric: tabular-nums; min-width: 44px; font-size: 10.5px; }
-  .item .n { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .item .d { color: #8d97a6; font-size: 10px; }
-  .sep { height: 1px; background: #262c38; margin: 9px 0; }
+  .btn:hover { background: rgba(255,255,255,.14); }
+  .btn.on { color: #5b93ff; }
+  .btn.big { width: 36px; height: 36px; }
+  .btn.big svg { width: 20px; height: 20px; }
+  .btn .lbl { font-size: 11px; font-weight: 700; letter-spacing: .2px; }
+  .sep { width: 1px; height: 18px; background: rgba(255,255,255,.16); margin: 0 4px; }
+
+  .topbar {
+    position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center;
+    justify-content: space-between; padding: 10px 12px;
+    background: linear-gradient(rgba(0,0,0,.65), rgba(0,0,0,0));
+    opacity: 0; visibility: hidden; transition: opacity .16s; pointer-events: auto;
+  }
+  .topbar.show { opacity: 1; visibility: visible; }
+  .topbar .group { display: flex; gap: 6px; align-items: center; }
+  .topbar .btn { background: rgba(12,14,20,.7); border: 1px solid rgba(255,255,255,.12); }
+
+  .hud {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(.96);
+    padding: 10px 16px; border-radius: 12px; background: rgba(0,0,0,.68); color: #fff;
+    font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 8px;
+    opacity: 0; transition: opacity .14s, transform .14s; pointer-events: none;
+  }
+  .hud.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  .hud svg { width: 20px; height: 20px; }
+
   .caption {
-    position: fixed; left: 50%; transform: translateX(-50%); z-index: 2147482999;
-    max-width: 88vw; text-align: center; padding: 3px 9px; border-radius: 6px;
-    line-height: 1.35; pointer-events: none; white-space: pre-wrap;
+    position: absolute; left: 50%; transform: translateX(-50%); max-width: 86%;
+    text-align: center; padding: 3px 9px; border-radius: 6px; line-height: 1.35;
+    pointer-events: none; white-space: pre-wrap;
   }
-  .dim { position: fixed; z-index: 2147482990; pointer-events: none;
-    box-shadow: 0 0 0 9999px rgba(0,0,0,.78); }
+
+  .sheet {
+    position: absolute; right: 0; top: 0; bottom: 0; width: 300px; max-width: 92%;
+    background: rgba(14,16,22,.97); color: #e8ecf3; border-left: 1px solid rgba(255,255,255,.08);
+    transform: translateX(100%); transition: transform .18s ease; display: flex; flex-direction: column;
+    pointer-events: auto; font-size: 12px;
+  }
+  .sheet.open { transform: translateX(0); }
+  .sheet .tabs { display: flex; gap: 4px; padding: 8px; border-bottom: 1px solid rgba(255,255,255,.08); }
+  .sheet .tabs .btn { width: 34px; height: 34px; border-radius: 9px; background: rgba(255,255,255,.05); }
+  .sheet .tabs .btn.on { background: #2f6df6; color: #fff; }
+  .sheet .body { padding: 10px 12px 16px; overflow-y: auto; flex: 1; }
+  .sheet h4 { margin: 2px 0 8px; font-size: 11px; font-weight: 600; color: #9aa5b5; letter-spacing: .04em; text-transform: uppercase; }
+  .row { display: flex; align-items: center; gap: 6px; margin: 7px 0; flex-wrap: wrap; }
+  .row label { color: #9aa5b5; font-size: 11px; min-width: 58px; }
+  .row .btn { width: 30px; height: 30px; border-radius: 8px; background: rgba(255,255,255,.06); }
+  .row .btn.wide { width: auto; padding: 0 9px; border-radius: 8px; }
+  .row .btn.on { background: #2f6df6; color: #fff; }
+  input[type=range] { flex: 1; min-width: 70px; accent-color: #2f6df6; }
+  input[type=text], input[type=number], select {
+    background: #0b0e13; color: #e8ecf3; border: 1px solid #2b3242; border-radius: 7px;
+    padding: 4px 6px; font-size: 11px; flex: 1; min-width: 0;
+  }
+  input[type=color] { width: 30px; height: 24px; background: none; border: 1px solid #2b3242; border-radius: 6px; padding: 0; }
+  .val { min-width: 40px; text-align: right; color: #cbd5e2; font-variant-numeric: tabular-nums; font-size: 11px; }
+  .list { max-height: 130px; overflow-y: auto; border: 1px solid rgba(255,255,255,.07); border-radius: 8px; }
+  .item { display: flex; gap: 6px; align-items: center; padding: 5px 7px; border-bottom: 1px solid rgba(255,255,255,.05); cursor: pointer; }
+  .item:last-child { border-bottom: 0; }
+  .item:hover { background: rgba(255,255,255,.05); }
+  .item .t { color: #6ea8ff; min-width: 40px; font-size: 10.5px; font-variant-numeric: tabular-nums; }
+  .item .n { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .muted { color: #7c8798; font-size: 10.5px; line-height: 1.45; }
+  .kbd { background: #1a1f2b; border: 1px solid #2b3242; border-radius: 4px; padding: 0 5px; font-size: 10px; color: #cbd5e2; }
+
+  .vslider {
+    position: absolute; bottom: 58px; width: 38px; padding: 8px 6px; border-radius: 12px;
+    background: rgba(12,14,20,.86); border: 1px solid rgba(255,255,255,.12);
+    display: none; flex-direction: column; align-items: center; gap: 6px; pointer-events: auto;
+  }
+  .vslider.show { display: flex; }
+  .vslider input[type=range] { writing-mode: vertical-lr; direction: rtl; width: 22px; height: 110px; accent-color: #2f6df6; }
+  .vslider .val { min-width: 0; text-align: center; font-size: 10.5px; }
+
   .toast {
-    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
-    z-index: 2147483002; background: #1b1f27; color: #e8ecf3; border: 1px solid #333a49;
-    border-radius: 9px; padding: 8px 12px; font-size: 12px; display: flex; gap: 10px;
-    align-items: center; box-shadow: 0 8px 26px rgba(0,0,0,.5); pointer-events: auto; max-width: 80vw;
+    position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%) translateY(8px);
+    background: #14171f; color: #e8ecf3; border: 1px solid rgba(255,255,255,.12); border-radius: 9px;
+    padding: 8px 12px; font-size: 12px; opacity: 0; transition: opacity .15s, transform .15s;
+    pointer-events: none; max-width: 80vw; z-index: 2147483002;
   }
-  .toast button { background: #2f6df6; border: 0; color: #fff; padding: 4px 9px;
-    border-radius: 6px; cursor: pointer; font-size: 11px; }
-  .thumb { position: fixed; z-index: 2147483003; border: 1px solid #444b5c;
-    border-radius: 6px; background: #000; pointer-events: none; }
-  .kbd { display: inline-block; background: #222834; border: 1px solid #3a4152;
-    border-radius: 4px; padding: 0 4px; font-size: 10px; color: #cbd5e2; }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .dim { position: fixed; z-index: 2147482990; pointer-events: none; box-shadow: 0 0 0 9999px rgba(0,0,0,.78); }
+  .thumb { position: fixed; z-index: 2147483003; border: 1px solid #444b5c; border-radius: 6px; background: #000; pointer-events: none; }
   `;
 
-  function buildPanel() {
+  /* ------------------------------------------------------------------ UI */
+  function buildUI() {
     host = document.createElement("div");
     host.id = "vpa-root";
     host.style.cssText = "all:initial;position:fixed;top:0;left:0;width:0;height:0;z-index:2147483000;pointer-events:none;";
@@ -279,182 +367,157 @@
     sh.appendChild(style);
 
     const wrap = document.createElement("div");
-    wrap.appendChild(frag(`
-      <button class="fab" data-act="toggle" title="Video Player Assistant (Alt+A)">VA</button>
-      <div class="panel" hidden>
-        <div class="head">
-          <span class="ttl">Video Player Assistant <em>v${VERSION}</em></span>
-          <button class="x" data-act="close" title="Band karo">&#10005;</button>
+    wrap.appendChild(
+      frag(`
+      <div class="layer">
+        <div class="stage">
+          <div class="topbar">
+            <div class="group">
+              <button class="btn" data-act="exitFs" title="Fullscreen se bahar (Esc)">${ic("exit")}</button>
+            </div>
+            <div class="group">
+              <button class="btn" data-act="fitToggle" id="fitBtn" title="Fit / Fill">${ic("fit")}</button>
+              <button class="btn" data-act="pip" title="Picture-in-Picture (p)">${ic("pip")}</button>
+            </div>
+          </div>
+          <div class="hud"></div>
+          <div class="caption" hidden></div>
+          <div class="dock">
+            <button class="btn" data-act="bw" data-hold="1" title="Peeche (hold karo: 5-10-20-30-50s)">${ic("back")}</button>
+            <button class="btn big" data-act="play" title="Play / Pause (k)">${ic("play")}</button>
+            <button class="btn" data-act="ff" data-hold="1" title="Aage (hold karo: 5-10-20-30-50s)">${ic("fwd")}</button>
+            <span class="sep"></span>
+            <button class="btn" data-act="speed" title="Speed"><span class="lbl" id="spdLbl">1x</span></button>
+            <button class="btn" data-act="vol" title="Volume (video par upar/neeche swipe bhi karo)">${ic("volume")}</button>
+            <button class="btn" data-act="bright" title="Brightness (video par swipe)">${ic("brightness")}</button>
+            <span class="sep"></span>
+            <button class="btn" data-act="pip" title="Picture-in-Picture (p)">${ic("pip")}</button>
+            <button class="btn" data-act="fs" title="Fullscreen (f)">${ic("fullscreen")}</button>
+            <button class="btn" data-act="sheet" title="Settings">${ic("settings")}</button>
+          </div>
+          <div class="vslider" id="vslider"></div>
         </div>
-        <div class="tabs">
-          <button data-tab="play" class="on">Play</button>
-          <button data-tab="audio">Audio</button>
-          <button data-tab="subs">Subs</button>
-          <button data-tab="view">View</button>
-          <button data-tab="nav">Nav</button>
-          <button data-tab="notes">Notes</button>
-          <button data-tab="util">Util</button>
-          <button data-tab="keys">Keys</button>
+
+        <div class="sheet">
+          <div class="tabs">
+            <button class="btn" data-tab="speed" title="Speed / A-B">${ic("speed")}</button>
+            <button class="btn" data-tab="subs" title="Subtitles">${ic("subs")}</button>
+            <button class="btn" data-tab="notes" title="Notes">${ic("notes")}</button>
+            <button class="btn" data-tab="more" title="More tools">${ic("more")}</button>
+            <button class="btn" data-tab="keys" title="Shortcuts">${ic("keys")}</button>
+            <button class="btn" data-act="closeSheet" title="Band karo" style="margin-left:auto">${ic("close")}</button>
+          </div>
+          <div class="body">
+            <section data-sec="speed">
+              <h4>Speed</h4>
+              <div class="row" id="speedRow"></div>
+              <div class="row"><label>Custom</label><input type="number" id="spdCustom" min="0.1" max="4" step="0.05"><button class="btn wide" data-act="speedApply" title="Lagao">${ic("check")}</button></div>
+              <div class="row">
+                <button class="btn" data-act="frameB" title="Ek frame peeche">${ic("frameBack")}</button>
+                <button class="btn" data-act="frameF" title="Ek frame aage">${ic("frameFwd")}</button>
+                <button class="btn" data-act="loop" title="Loop">${ic("loop")}</button>
+                <button class="btn" data-act="abA" title="A point (a)"><span class="lbl">A</span></button>
+                <button class="btn" data-act="abB" title="B point (b)"><span class="lbl">B</span></button>
+                <button class="btn" data-act="abClear" title="A-B clear">${ic("close")}</button>
+              </div>
+              <div class="row"><span class="muted" id="abInfo">A-B band</span></div>
+              <div class="row"><span class="muted" id="tCur">0:00</span><span class="muted" id="tDur">/ 0:00</span><span class="muted" id="tLeft">-0:00</span></div>
+            </section>
+
+            <section data-sec="subs" hidden>
+              <h4>Subtitles</h4>
+              <div class="row">
+                <button class="btn" data-act="subToggle" id="subToggleBtn" title="Custom captions">${ic("subs")}</button>
+                <button class="btn" data-act="subNative" id="subNativeBtn" title="Native captions">${ic("check")}</button>
+                <select id="subTrack"></select>
+              </div>
+              <div class="row"><label>Size</label><input type="range" id="subSize" min="60" max="220" step="5"><span class="val" id="subSizeVal">100%</span></div>
+              <div class="row"><label>Colour</label><input type="color" id="subColor"><input type="text" id="subBg" placeholder="bg"></div>
+              <div class="row"><label>Pos</label><input type="range" id="subPos" min="2" max="60" step="1"><span class="val" id="subPosVal">12%</span></div>
+              <div class="row"><label>Sync</label><input type="range" id="subOff" min="-10" max="10" step="0.1"><span class="val" id="subOffVal">0s</span></div>
+              <div class="row"><input type="text" id="subQ" placeholder="caption search"><button class="btn" data-act="subSearch" title="Search">${ic("more")}</button><button class="btn" data-act="subCopy" title="Copy all">${ic("notes")}</button></div>
+              <div class="list" id="subResults" hidden></div>
+            </section>
+
+            <section data-sec="notes" hidden>
+              <h4>Notes</h4>
+              <div class="row"><input type="text" id="noteText" placeholder="note likho..."><button class="btn" data-act="noteAdd" title="Add">${ic("add")}</button></div>
+              <div class="list" id="noteList"></div>
+              <div class="row">
+                <button class="btn wide" data-act="noteTxt" title="Export TXT">TXT</button>
+                <button class="btn wide" data-act="noteMd" title="Export MD">MD</button>
+                <button class="btn wide" data-act="noteJson" title="Export JSON">JSON</button>
+              </div>
+              <h4 style="margin-top:14px">Markers</h4>
+              <div class="row"><input type="text" id="markName" placeholder="marker"><button class="btn" data-act="markAdd" title="Marker add">${ic("add")}</button></div>
+              <div class="list" id="chapList"></div>
+              <div class="row"><button class="btn" data-act="chapReload" title="Chapters dhoondo">${ic("loop")}</button><button class="btn" data-act="tsCopy" title="Timestamp link copy">${ic("download")}</button></div>
+            </section>
+
+            <section data-sec="more" hidden>
+              <h4>Tools</h4>
+              <div class="row">
+                <button class="btn" data-act="shot" title="Screenshot PNG">${ic("screenshot")}</button>
+                <button class="btn" data-act="dl" title="Video download">${ic("download")}</button>
+                <button class="btn" data-act="clipA" title="Clip start = yaha">${ic("clip")}</button>
+                <button class="btn" data-act="clipB" title="Clip end = yaha">${ic("check")}</button>
+                <button class="btn" data-act="clipRec" id="clipRecBtn" title="Clip record">${ic("speed")}</button>
+              </div>
+              <div class="row"><span class="muted" id="clipInfo">Clip: —</span></div>
+              <div class="row"><label>Quality</label><select id="quality"></select></div>
+              <div class="row"><button class="btn" data-act="gestures" id="gestBtn" title="Gestures on/off">${ic("brightness")}</button><span class="muted">Gestures</span></div>
+              <div class="row"><span class="muted" id="resumeInfo">Resume: —</span><button class="btn" data-act="resumeClear" title="Resume clear">${ic("trash")}</button></div>
+            </section>
+
+            <section data-sec="keys" hidden>
+              <h4>Shortcuts</h4>
+              <div class="list" id="keysList"></div>
+            </section>
+          </div>
         </div>
-        <div class="body">
-          <section class="sec on" data-sec="play">
-            <div class="row">
-              <button class="b" data-act="play" title="Play/Pause (k)">&#9654; / &#10073;&#10073;</button>
-              <button class="b" data-act="back" title="10s peeche (j)">&#8722;10s</button>
-              <button class="b" data-act="fwd" title="10s aage (l)">+10s</button>
-            </div>
-            <div class="row">
-              <button class="b" data-act="frameB" title="Ek frame peeche">&#9664;|</button>
-              <button class="b" data-act="frameF" title="Ek frame aage">|&#9654;</button>
-              <button class="b" data-act="loop" title="Loop on/off">Loop</button>
-              <button class="b" data-act="abA" title="A point (a)">A</button>
-              <button class="b" data-act="abB" title="B point (b)">B</button>
-              <button class="b" data-act="abClear">AB clear</button>
-            </div>
-            <div class="row"><span class="muted" id="abInfo">A-B repeat band hai</span></div>
-            <div class="row">
-              <input type="range" id="seek" min="0" max="1000" value="0" step="1" data-in="seek">
-            </div>
-            <div class="row">
-              <span class="val" id="tCur">0:00</span>
-              <span class="muted" style="flex:1;text-align:center" id="tDur">/ 0:00</span>
-              <span class="val" id="tLeft">-0:00</span>
-            </div>
-            <div class="row">
-              <label>Speed</label>
-              <select id="spd" data-in="speed">
-                <option value="0.25">0.25x</option><option value="0.5">0.5x</option>
-                <option value="0.75">0.75x</option><option value="1">1x</option>
-                <option value="1.25">1.25x</option><option value="1.5">1.5x</option>
-                <option value="1.75">1.75x</option><option value="2">2x</option>
-                <option value="2.5">2.5x</option><option value="3">3x</option>
-              </select>
-              <input type="number" id="spdCustom" min="0.1" max="4" step="0.05" style="width:64px" data-in="speedCustom" placeholder="custom">
-              <button class="b" data-act="speedApply">Lagao</button>
-            </div>
-            <div class="row">
-              <button class="b" data-act="prevVid">&laquo; pichla video</button>
-              <button class="b" data-act="nextVid">agla video &raquo;</button>
-            </div>
-          </section>
 
-          <section class="sec" data-sec="audio">
-            <div class="row">
-              <button class="b" data-act="mute" title="Mute (m)">Mute</button>
-              <span class="val" id="volVal">100%</span>
-            </div>
-            <div class="row"><label>Volume</label><input type="range" id="vol" min="0" max="1" step="0.01" data-in="vol"></div>
-            <div class="row"><label>Boost</label><input type="range" id="boost" min="100" max="300" step="5" data-in="boost"><span class="val" id="boostVal">100%</span></div>
-            <div class="row"><label>Balance</label><input type="range" id="bal" min="-1" max="1" step="0.05" data-in="balance"><span class="val" id="balVal">C</span></div>
-            <div class="row"><label>Audio track</label><select id="atrack" data-in="atrack"></select></div>
-            <p class="muted">Boost aur Balance Web Audio se chalte hai. Jis site par video doosre domain se aata hai (YouTube, OTT) aur CORS allow nahi hai, waha audio mute ho sakta hai — turant "Audio FX off" dabao, awaz wapas aa jaayegi. Volume normal control hamesha kaam karta hai.</p>
-            <div class="row"><button class="b" data-act="audioOff">Audio FX off</button></div>
-          </section>
-
-          <section class="sec" data-sec="subs">
-            <div class="row">
-              <button class="b" data-act="subToggle" id="subToggleBtn">Custom captions</button>
-              <button class="b" data-act="subNative" id="subNativeBtn">Native captions</button>
-            </div>
-            <div class="row"><label>Track</label><select id="subTrack" data-in="subTrack"></select></div>
-            <div class="row"><label>Size</label><input type="range" id="subSize" min="60" max="220" step="5" data-in="subSize"><span class="val" id="subSizeVal">100%</span></div>
-            <div class="row"><label>Colour</label><input type="color" id="subColor" data-in="subColor">
-              <label style="min-width:auto">BG</label><input type="text" id="subBg" style="width:120px" data-in="subBg"></div>
-            <div class="row"><label>Position</label><input type="range" id="subPos" min="2" max="40" step="1" data-in="subPos"><span class="val" id="subPosVal">8%</span></div>
-            <div class="row"><label>Sync</label><input type="range" id="subOff" min="-10" max="10" step="0.1" data-in="subOffset"><span class="val" id="subOffVal">0s</span></div>
-            <div class="sep"></div>
-            <div class="row"><input type="text" id="subQ" style="flex:1" placeholder="caption me dhundo..." data-in="subQ">
-              <button class="b" data-act="subSearch">Search</button>
-              <button class="b" data-act="subCopy">Copy all</button></div>
-            <div class="list" id="subResults" hidden></div>
-          </section>
-
-          <section class="sec" data-sec="view">
-            <div class="row">
-              <button class="b" data-act="pip" title="PiP (p)">PiP</button>
-              <button class="b" data-act="fs" title="Fullscreen (f)">Fullscreen</button>
-              <button class="b" data-act="theatre">Theatre</button>
-              <button class="b" data-act="dim">Dim</button>
-            </div>
-            <div class="row"><label>Zoom</label><input type="range" id="zoom" min="1" max="3" step="0.05" data-in="zoom"><span class="val" id="zoomVal">1.00x</span></div>
-            <div class="row">
-              <button class="b" data-act="rot">Rotate 90&deg;</button>
-              <button class="b" data-act="mirror">Mirror</button>
-              <button class="b" data-act="resetView">Reset</button>
-            </div>
-            <div class="row"><label style="min-width:auto"><span class="muted">PiP ke liye upar wala button ya <span class="kbd">p</span> dabao</span></label></div>
-            <p class="muted">Theatre aur zoom site ke player par CSS lagate hai. Reset dabane par sab wapas original ho jaata hai.</p>
-          </section>
-
-          <section class="sec" data-sec="nav">
-            <div class="row"><span class="muted" id="resumeInfo">Resume: -</span>
-              <button class="b" data-act="resumeClear">Clear</button></div>
-            <div class="row">
-              <button class="b" data-act="tsCopy">Timestamp link copy</button>
-              <button class="b" data-act="chapReload">Chapters dhoondo</button>
-            </div>
-            <div class="row"><input type="text" id="markName" style="flex:1" placeholder="marker ka naam (optional)" data-in="markName">
-              <button class="b" data-act="markAdd">Marker +</button></div>
-            <div class="list" id="chapList"></div>
-          </section>
-
-          <section class="sec" data-sec="notes">
-            <div class="row"><input type="text" id="noteText" style="flex:1" placeholder="is waqt ke liye note likho..." data-in="noteText">
-              <button class="b" data-act="noteAdd">Add</button></div>
-            <div class="list" id="noteList"></div>
-            <div class="row">
-              <button class="b" data-act="noteTxt">Export TXT</button>
-              <button class="b" data-act="noteMd">Export MD</button>
-              <button class="b" data-act="noteJson">Export JSON</button>
-            </div>
-          </section>
-
-          <section class="sec" data-sec="util">
-            <div class="row">
-              <button class="b" data-act="shot" title="Screenshot (s)">Screenshot PNG</button>
-              <button class="b" data-act="dl">Video download</button>
-            </div>
-            <div class="row"><label>Quality</label><select id="quality" data-in="quality"></select></div>
-            <div class="sep"></div>
-            <div class="row">
-              <button class="b" data-act="clipA">Start = yaha</button>
-              <button class="b" data-act="clipB">End = yaha</button>
-            </div>
-            <div class="row"><span class="muted" id="clipInfo">Clip: set start aur end</span></div>
-            <div class="row"><button class="b" data-act="clipRec" id="clipRecBtn">Clip record (WebM)</button></div>
-            <p class="muted">Clip browser ke MediaRecorder se banta hai — real time me record hota hai, isliye clip ki length jitna time lagega. DRM wale video record nahi ho sakte.</p>
-            <div class="sep"></div>
-            <div class="row"><button class="b" data-act="settings">Settings / shortcuts</button></div>
-            <p class="muted" id="statusLine">v${VERSION}</p>
-          </section>
-
-          <section class="sec" data-sec="keys">
-            <div id="keysList" class="list" style="max-height:none"></div>
-            <div class="row"><button class="b" data-act="settings">Shortcuts badlo</button></div>
-            <p class="muted">Shortcut sirf tab chalta hai jab page par video ho aur aap kisi text box me type nahi kar rahe.</p>
-          </section>
-        </div>
-      </div>
-      <div class="caption" hidden></div>
-      <div class="dim" hidden></div>
-      <div class="toast" hidden></div>
-      <canvas class="thumb" hidden></canvas>
-    `));
+        <div class="toast"></div>
+        <div class="dim" hidden></div>
+        <canvas class="thumb" hidden></canvas>
+      </div>`)
+    );
     while (wrap.firstChild) sh.appendChild(wrap.firstChild);
-    document.documentElement.appendChild(host);
+
+    stage = $(".stage");
+    dock = $(".dock");
+    topbar = $(".topbar");
+    hudEl = $(".hud");
+    sheet = $(".sheet");
+
+    // speed preset buttons
+    const row = $("#speedRow");
+    [0.5, 0.75, 1, 1.25, 1.5, 2, 3].forEach((v) => {
+      const b = document.createElement("button");
+      b.className = "btn wide";
+      b.dataset.act = "speedSet";
+      b.dataset.v = String(v);
+      b.textContent = v + "x";
+      row.appendChild(b);
+    });
 
     sh.addEventListener("click", onClick, true);
     sh.addEventListener("input", onInput, true);
     sh.addEventListener("change", onInput, true);
+    sh.addEventListener("pointerdown", onHoldDown, true);
+    sh.addEventListener("pointerup", onHoldUp, true);
+    sh.addEventListener("pointercancel", onHoldUp, true);
+    sh.addEventListener("pointerleave", onHoldUp, true);
+
+    document.documentElement.appendChild(host);
   }
 
-  /* ------------------------------------------------------------ UI wiring */
+  /* ------------------------------------------------------------- actions */
   function onClick(e) {
     const tabBtn = e.target.closest("[data-tab]");
     if (tabBtn) {
-      tab = tabBtn.dataset.tab;
-      $$(".tabs button").forEach((b) => b.classList.toggle("on", b === tabBtn));
-      $$(".sec").forEach((s) => s.classList.toggle("on", s.dataset.sec === tab));
+      sheetTab = tabBtn.dataset.tab;
+      $$(".tabs [data-tab]").forEach((b) => b.classList.toggle("on", b === tabBtn));
+      $$(".sheet section").forEach((s) => (s.hidden = s.dataset.sec !== sheetTab));
       refresh();
       return;
     }
@@ -462,17 +525,20 @@
     if (!btn) return;
     const act = btn.dataset.act;
     const map = {
-      toggle: () => togglePanel(true),
-      close: () => togglePanel(false),
       play: () => togglePlay(),
-      back: () => nudge(-10),
-      fwd: () => nudge(10),
+      ff: () => ffNudge(1),
+      bw: () => ffNudge(-1),
+      speed: () => cycleSpeed(),
+      speedSet: () => setSpeed(Number(btn.dataset.v)),
+      speedApply: () => {
+        const v = Number($("#spdCustom").value);
+        if (v > 0.05 && v <= 4) setSpeed(v);
+      },
       frameB: () => stepFrame(-1),
       frameF: () => stepFrame(1),
       loop: () => {
         if (!vid) return;
         vid.loop = !vid.loop;
-        btn.classList.toggle("on", vid.loop);
         toast(vid.loop ? "Loop on" : "Loop off");
       },
       abA: () => setAB("a"),
@@ -480,22 +546,19 @@
       abClear: () => {
         ab = { a: null, b: null };
         renderAB();
-        toast("A-B repeat band");
       },
-      speedApply: () => {
-        const c = $("#spdCustom").value;
-        const v = Number(c);
-        if (v > 0.05 && v <= 4) setSpeed(v);
+      vol: () => openVSlider("vol"),
+      bright: () => openVSlider("bright"),
+      pip: () => togglePiP(),
+      fs: () => (view.fs ? exitFs() : enterFs()),
+      exitFs: () => exitFs(),
+      fitToggle: () => {
+        view.fit = view.fit === "contain" ? "cover" : "contain";
+        applyFsLayout();
+        toast(view.fit === "contain" ? "Fit" : "Fill");
       },
-      prevVid: () => hopVideo(-1),
-      nextVid: () => hopVideo(1),
-      mute: () => {
-        if (!vid) return;
-        vid.muted = !vid.muted;
-        btn.classList.toggle("on", vid.muted);
-        syncVolumeUI();
-      },
-      audioOff: () => resetAudioFx(),
+      sheet: () => toggleSheet(),
+      closeSheet: () => toggleSheet(false),
       subToggle: () => {
         S.subOn = !S.subOn;
         saveSettings();
@@ -510,33 +573,14 @@
       },
       subSearch: () => searchSubs(),
       subCopy: () => copySubs(),
-      pip: () => togglePiP(),
-      fs: () => toggleFs(),
-      theatre: () => {
-        view.theatre = !view.theatre;
-        applyView();
-      },
-      dim: () => {
-        view.dim = !view.dim;
-        applyView();
-      },
-      rot: () => {
-        view.rot = (view.rot + 90) % 360;
-        applyView();
-      },
-      mirror: () => {
-        view.mirror = !view.mirror;
-        applyView();
-      },
-      resetView: () => {
-        view = { zoom: 1, rot: 0, mirror: false, theatre: false, dim: false };
-        applyView();
-      },
-      resumeClear: () => {
-        V.time = 0;
-        saveVideoData();
-        refresh();
-        toast("Resume point clear");
+      noteAdd: () => addNote(),
+      noteTxt: () => exportNotes("txt"),
+      noteMd: () => exportNotes("md"),
+      noteJson: () => exportNotes("json"),
+      markAdd: () => addMark(),
+      chapReload: () => {
+        parseChapters();
+        toast(chapters.length + " chapters");
       },
       tsCopy: () => {
         if (!vid) return;
@@ -544,49 +588,28 @@
         u.searchParams.set("t", Math.floor(vid.currentTime) + "s");
         copy(u.toString());
       },
-      chapReload: () => {
-        parseChapters();
-        toast(chapters.length + " chapters mile");
-      },
-      markAdd: () => {
-        if (!vid) return;
-        const name = ($("#markName") || {}).value || "";
-        V.marks.push({ t: Math.floor(vid.currentTime), name: name.trim() || "Marker" });
-        $("#markName").value = "";
-        saveVideoData();
-        renderNav();
-      },
-      noteAdd: () => {
-        if (!vid) return;
-        const inp = $("#noteText");
-        const txt = (inp.value || "").trim();
-        if (!txt) return;
-        V.notes.push({ t: Math.floor(vid.currentTime), text: txt });
-        inp.value = "";
-        saveVideoData();
-        renderNotes();
-        toast("Note add hua " + fmt(vid.currentTime));
-      },
-      noteTxt: () => exportNotes("txt"),
-      noteMd: () => exportNotes("md"),
-      noteJson: () => exportNotes("json"),
       shot: () => screenshot(),
       dl: () => downloadSource(),
       clipA: () => {
-        if (!vid) return;
-        clip.a = vid.currentTime;
+        if (vid) clip.a = vid.currentTime;
         renderClip();
       },
       clipB: () => {
-        if (!vid) return;
-        clip.b = vid.currentTime;
+        if (vid) clip.b = vid.currentTime;
         renderClip();
       },
       clipRec: () => (clip.rec ? stopClip() : startClip()),
-      settings: () => {
-        try {
-          api.runtime.openOptionsPage();
-        } catch (err) {}
+      gestures: () => {
+        S.gestures = !S.gestures;
+        saveSettings();
+        refresh();
+        toast(S.gestures ? "Gestures on" : "Gestures off");
+      },
+      resumeClear: () => {
+        V.time = 0;
+        saveVideoData();
+        refresh();
+        toast("Resume clear");
       }
     };
     if (map[act]) {
@@ -600,36 +623,10 @@
 
   function onInput(e) {
     const el = e.target;
-    const key = el.dataset.in;
-    if (!key || !vid) return;
+    if (!vid) return;
+    const id = el.id;
     const num = Number(el.value);
-    switch (key) {
-      case "seek":
-        seeking = true;
-        vid.currentTime = (num / 1000) * (vid.duration || 0);
-        updateTime();
-        setTimeout(() => (seeking = false), 250);
-        break;
-      case "vol":
-        vid.muted = false;
-        vid.volume = Math.min(1, Math.max(0, num));
-        syncVolumeUI();
-        break;
-      case "boost":
-        S.boost = num;
-        applyAudio();
-        saveSettings();
-        refresh();
-        break;
-      case "balance":
-        S.balance = num;
-        applyAudio();
-        saveSettings();
-        refresh();
-        break;
-      case "atrack":
-        setAudioTrack(num);
-        break;
+    switch (id) {
       case "subTrack":
         subTrack = num;
         applySubs();
@@ -656,30 +653,124 @@
         applySubs();
         refresh();
         break;
-      case "subOffset":
+      case "subOff":
         S.subOffset = num;
         saveSettings();
         applySubs();
         refresh();
         break;
-      case "subQ":
-        break;
-      case "zoom":
-        view.zoom = num;
-        applyView();
-        refresh();
-        break;
       case "quality":
         setQuality(num);
+        break;
+      case "vslider":
+        if (el.dataset.kind === "vol") {
+          vid.muted = false;
+          vid.volume = clamp(num, 0, 1);
+          hud(ic("volume") + "<span>" + Math.round(vid.volume * 100) + "%</span>");
+        } else {
+          setBrightness(num);
+        }
         break;
       default:
         break;
     }
   }
 
-  /* --------------------------------------------------------------- video */
+  /* -------------------------------------------- hold: escalating ff / bw */
+  function onHoldDown(e) {
+    const btn = e.target.closest("[data-hold]");
+    if (!btn || !vid) return;
+    const dir = btn.dataset.act === "ff" ? 1 : -1;
+    ffNudge(dir);
+    clearInterval(ffHold);
+    ffHold = setInterval(() => ffNudge(dir), 520);
+  }
+  function onHoldUp() {
+    clearInterval(ffHold);
+    ffHold = 0;
+  }
+  function ffNudge(dir) {
+    if (!vid) return;
+    const step = FF_STEPS[Math.min(ffIdx, FF_STEPS.length - 1)];
+    vid.currentTime = clamp(vid.currentTime + dir * step, 0, vid.duration || 1e9);
+    hud(ic(dir > 0 ? "fwd" : "back") + "<span>" + (dir > 0 ? "+" : "-") + step + "s</span>");
+    ffIdx++;
+    clearTimeout(ffReset);
+    ffReset = setTimeout(() => (ffIdx = 0), 1200);
+  }
+
+  /* ------------------------------------------------------- vertical slider */
+  function openVSlider(kind) {
+    const box = $("#vslider");
+    if (!box || !vid) return;
+    if (box.classList.contains("show") && box.dataset.kind === kind) {
+      box.classList.remove("show");
+      return;
+    }
+    box.dataset.kind = kind;
+    box.innerHTML = "";
+    const val = document.createElement("span");
+    val.className = "val";
+    const r = document.createElement("input");
+    r.type = "range";
+    r.id = "vslider";
+    r.dataset.kind = kind;
+    if (kind === "vol") {
+      r.min = "0";
+      r.max = "1";
+      r.step = "0.01";
+      r.value = String(vid.volume);
+      val.textContent = Math.round(vid.volume * 100) + "%";
+    } else {
+      r.min = "0.2";
+      r.max = "2.5";
+      r.step = "0.05";
+      r.value = String(brightness);
+      val.textContent = Math.round(brightness * 100) + "%";
+    }
+    r.addEventListener("input", () => {
+      const v = Number(r.value);
+      if (kind === "vol") {
+        vid.muted = false;
+        vid.volume = v;
+        val.textContent = Math.round(v * 100) + "%";
+      } else {
+        setBrightness(v);
+        val.textContent = Math.round(v * 100) + "%";
+      }
+    });
+    box.appendChild(r);
+    box.appendChild(val);
+    const rect = stage.getBoundingClientRect();
+    const btn = $(`[data-act="${kind === "vol" ? "vol" : "bright"}"]`);
+    const br = btn ? btn.getBoundingClientRect() : { left: rect.left + 40, width: 0 };
+    box.style.left = Math.max(6, Math.min(rect.width - 44, br.left - rect.left - 3)) + "px";
+    box.classList.add("show");
+  }
+
+  /* ------------------------------------------------------------ brightness */
+  function setBrightness(v) {
+    brightness = clamp(v, 0.2, 2.5);
+    if (!vid) return;
+    vid.style.filter = (origFilter ? origFilter + " " : "") + "brightness(" + brightness.toFixed(2) + ")";
+  }
+  function resetBrightness() {
+    brightness = 1;
+    if (vid) vid.style.filter = origFilter || "";
+  }
+
+  /* ---------------------------------------------------------------- video */
   function findVideo() {
-    const all = [...document.querySelectorAll("video")];
+    const all = [];
+    const walk = (root) => {
+      root.querySelectorAll("video").forEach((v) => all.push(v));
+      root.querySelectorAll("*").forEach((el) => {
+        if (el.shadowRoot) walk(el.shadowRoot);
+      });
+    };
+    try {
+      walk(document);
+    } catch (e) {}
     const good = all.filter((v) => v.offsetWidth > 120 && v.offsetHeight > 80);
     const pool = good.length ? good : all;
     pool.sort((a, b) => b.offsetWidth * b.offsetHeight - a.offsetWidth * a.offsetHeight);
@@ -691,10 +782,12 @@
     detach();
     vid = v;
     viewOrig = v.getAttribute("style") || "";
+    origFilter = v.style.filter || "";
+    brightness = 1;
     resumed = false;
     ab = { a: null, b: null };
     clip = { a: null, b: null, rec: null, chunks: [] };
-    view = { zoom: 1, rot: 0, mirror: false, theatre: false, dim: false };
+    view = { fs: false, fit: "contain" };
     chapters = [];
     subTrack = -1;
     vkey = videoKey();
@@ -712,12 +805,10 @@
     try {
       v.playbackRate = S.speed || 1;
     } catch (e) {}
-    applyView();
-    buildTracks();
+    if (S.brightness && S.brightness !== 1) setBrightness(S.brightness);
     applySubs();
     parseChapters();
     refresh();
-    if (S.autoOpen && !panelOpen) togglePanel(true);
   }
 
   function detach() {
@@ -728,8 +819,8 @@
     vid.removeEventListener("ratechange", refresh);
     vid.removeEventListener("volumechange", refresh);
     vid.removeEventListener("texttrackchange", applySubs);
-    resetViewStyle();
-    // audio graph ko band mat karo: MediaElementSource lagne ke baad disconnect = silence
+    resetFsLayout();
+    resetBrightness();
     if (audioFx.gain) audioFx.gain.gain.value = 1;
     if (audioFx.pan) audioFx.pan.pan.value = 0;
     vid = null;
@@ -738,7 +829,6 @@
   function onMeta() {
     updateTime();
     applyResume();
-    buildTracks();
     parseChapters();
     refresh();
   }
@@ -752,18 +842,13 @@
     const t = V.time || 0;
     if (t > 15 && vid.duration && t < vid.duration - 15 && Math.abs(vid.currentTime - t) > 5) {
       vid.currentTime = t;
-      toast("Resume: " + fmt(t) + " se shuru", "Shuru se", () => {
-        vid.currentTime = 0;
-      });
+      toast("Resume " + fmt(t));
     }
-    // URL timestamp (?t=120 / ?t=120s / #t=120)
     const u = new URL(location.href);
     const tp = u.searchParams.get("t") || u.searchParams.get("start") || (u.hash.match(/t=(\d+)/) || [])[1];
     if (tp) {
       const sec = toSec(String(tp).replace(/s$/, ""));
-      if (!isNaN(sec) && sec > 0 && Math.abs(vid.currentTime - sec) > 2) {
-        vid.currentTime = sec;
-      }
+      if (!isNaN(sec) && sec > 0 && Math.abs(vid.currentTime - sec) > 2) vid.currentTime = sec;
     }
     resumed = true;
   }
@@ -771,13 +856,13 @@
   /* ------------------------------------------------------------ transport */
   function togglePlay() {
     if (!vid) return;
-    if (vid.paused) vid.play().catch(() => toast("Play block hua — page par ek click karo"));
+    if (vid.paused) vid.play().catch(() => toast("Play block hua — page par click karo"));
     else vid.pause();
     refresh();
   }
   function nudge(d) {
     if (!vid) return;
-    vid.currentTime = Math.max(0, Math.min(vid.duration || 1e9, vid.currentTime + d));
+    vid.currentTime = clamp(vid.currentTime + d, 0, vid.duration || 1e9);
     updateTime();
   }
   function stepFrame(dir) {
@@ -789,20 +874,18 @@
   }
   function setSpeed(v) {
     if (!vid) return;
-    vid.playbackRate = Math.min(4, Math.max(0.05, v));
+    vid.playbackRate = clamp(v, 0.05, 4);
     S.speed = vid.playbackRate;
     saveSettings();
     refresh();
-    toast("Speed " + vid.playbackRate + "x");
+    hud(ic("speed") + "<span>" + vid.playbackRate + "x</span>");
   }
-  function hopVideo(dir) {
-    const list = [...document.querySelectorAll("video")].filter((v) => v.offsetWidth > 60);
-    if (list.length < 2) return toast("Is page par ek hi video hai");
-    const i = list.indexOf(vid);
-    const next = list[(i + dir + list.length) % list.length];
-    attach(next);
-    next.scrollIntoView({ block: "center", behavior: "smooth" });
-    toast("Video " + ((i + dir + list.length) % list.length + 1) + "/" + list.length);
+  function cycleSpeed() {
+    const list = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
+    const cur = vid ? vid.playbackRate : 1;
+    let i = list.findIndex((v) => Math.abs(v - cur) < 0.01);
+    i = (i + 1) % list.length;
+    setSpeed(list[i]);
   }
   function setAB(which) {
     if (!vid) return;
@@ -821,12 +904,12 @@
   function renderAB() {
     const info = $("#abInfo");
     if (!info) return;
-    if (ab.a !== null && ab.b !== null) info.textContent = "A-B loop: " + fmt(ab.a) + " → " + fmt(ab.b);
-    else if (ab.a !== null) info.textContent = "A set: " + fmt(ab.a) + " — ab B dabao";
-    else info.textContent = "A-B repeat band hai";
+    if (ab.a !== null && ab.b !== null) info.textContent = "A-B: " + fmt(ab.a) + " → " + fmt(ab.b);
+    else if (ab.a !== null) info.textContent = "A: " + fmt(ab.a);
+    else info.textContent = "A-B band";
   }
 
-  /* --------------------------------------------------------------- audio */
+  /* ---------------------------------------------------------------- audio */
   function ensureAudio() {
     if (!vid) return false;
     if (audioFx.ac && audioFx.node === vid) return true;
@@ -856,73 +939,21 @@
       audioFx.node = vid;
       return true;
     } catch (e) {
-      toast("Audio FX available nahi: " + e.message);
+      toast("Audio FX available nahi");
       return false;
     }
   }
-
   function applyAudio() {
     if (!vid) return;
     const wantFx = Number(S.boost) > 100 || Number(S.balance) !== 0;
     if (wantFx) {
       if (!ensureAudio()) return;
       if (audioFx.gain) audioFx.gain.gain.value = Math.max(1, Number(S.boost) / 100);
-      if (audioFx.pan) audioFx.pan.pan.value = Math.max(-1, Math.min(1, Number(S.balance)));
+      if (audioFx.pan) audioFx.pan.pan.value = clamp(Number(S.balance), -1, 1);
     } else if (audioFx.gain) {
       audioFx.gain.gain.value = 1;
       if (audioFx.pan) audioFx.pan.pan.value = 0;
     }
-  }
-
-  function resetAudioFx() {
-    // MediaElementSource ek baar ban jaane ke baad audio hamesha graph se guzarta hai,
-    // isliye context ko suspend karna = permanent silence. Gain 1 + pan 0 = normal awaz.
-    if (audioFx.gain) audioFx.gain.gain.value = 1;
-    if (audioFx.pan) audioFx.pan.pan.value = 0;
-    if (audioFx.ac && audioFx.ac.state === "suspended") {
-      try {
-        audioFx.ac.resume();
-      } catch (e) {}
-    }
-    S.boost = 100;
-    S.balance = 0;
-    saveSettings();
-    refresh();
-    toast("Audio FX off — awaz normal");
-  }
-
-  function buildTracks() {
-    const sel = $("#atrack");
-    if (!sel) return;
-    sel.innerHTML = "";
-    const tracks = vid && vid.audioTracks ? [...vid.audioTracks] : [];
-    if (!tracks.length) {
-      const o = document.createElement("option");
-      o.textContent = "ek hi audio track (site control)";
-      o.value = "-1";
-      sel.appendChild(o);
-      sel.disabled = true;
-      return;
-    }
-    sel.disabled = false;
-    tracks.forEach((t, i) => {
-      const o = document.createElement("option");
-      o.value = i;
-      o.textContent = (t.label || t.language || "track " + (i + 1)) + (t.enabled ? " ✓" : "");
-      sel.appendChild(o);
-    });
-  }
-  function setAudioTrack(i) {
-    if (!vid || !vid.audioTracks) return;
-    [...vid.audioTracks].forEach((t, idx) => (t.enabled = idx === Number(i)));
-  }
-  function syncVolumeUI() {
-    const v = $("#vol");
-    if (v) v.value = String(vid ? vid.volume : 1);
-    const vv = $("#volVal");
-    if (vv) vv.textContent = Math.round((vid ? vid.volume : 1) * 100) + "%";
-    const mb = $('[data-act="mute"]');
-    if (mb) mb.classList.toggle("on", !!(vid && vid.muted));
   }
 
   /* ---------------------------------------------------------------- subs */
@@ -937,7 +968,7 @@
       sel.innerHTML = "";
       if (!tracks.length) {
         const o = document.createElement("option");
-        o.textContent = "koi caption track nahi mila";
+        o.textContent = "—";
         o.value = "-1";
         sel.appendChild(o);
         sel.disabled = true;
@@ -950,43 +981,20 @@
           sel.appendChild(o);
         });
         if (prev >= 0 && prev < tracks.length) sel.value = String(prev);
-        else if (tracks.length) {
+        else {
           subTrack = 0;
           sel.value = "0";
         }
       }
     }
     if (subTrack < 0 && tracks.length) subTrack = 0;
-
     tracks.forEach((t, i) => {
       try {
-        if (S.subNative) {
-          t.mode = i === subTrack ? "showing" : "disabled";
-        } else if (S.subOn) {
-          t.mode = i === subTrack ? "hidden" : "disabled";
-        } else {
-          t.mode = "disabled";
-        }
+        if (S.subNative) t.mode = i === subTrack ? "showing" : "disabled";
+        else if (S.subOn) t.mode = i === subTrack ? "hidden" : "disabled";
+        else t.mode = "disabled";
       } catch (e) {}
     });
-
-    // agar chuni hui track me cues hi nahi hai (jaise DOM captions wali site),
-    // to user ke captions chup-chaap gayab na ho — native par wapas
-    clearTimeout(applySubs._t);
-    if (S.subOn && !S.subNative) {
-      applySubs._t = setTimeout(() => {
-        if (!S.subOn || S.subNative || !vid) return;
-        const cur = vid.textTracks ? vid.textTracks[subTrack] : null;
-        if (cur && (!cur.cues || cur.cues.length === 0)) {
-          S.subOn = false;
-          S.subNative = true;
-          saveSettings();
-          applySubs();
-          toast("Is track me cues nahi mile — native captions on kar diye");
-        }
-      }, 1500);
-    }
-
     overlay.hidden = !S.subOn || S.subNative;
     overlay.style.fontSize = Math.round(16 * (Number(S.subSize) / 100)) + "px";
     overlay.style.color = S.subColor || "#fff";
@@ -994,7 +1002,6 @@
     overlay.style.bottom = Number(S.subPos) + "%";
     tickCaptions();
   }
-
   function tickCaptions() {
     const overlay = $(".caption");
     if (!overlay || overlay.hidden || !vid) return;
@@ -1008,33 +1015,28 @@
     const t = vid.currentTime;
     let text = "";
     for (const c of tr.cues) {
-      if (c.startTime + off <= t && t <= c.endTime + off) {
-        text += (text ? "\n" : "") + c.text.replace(/<[^>]+>/g, "");
-      }
+      if (c.startTime + off <= t && t <= c.endTime + off) text += (text ? "\n" : "") + c.text.replace(/<[^>]+>/g, "");
     }
     if (overlay.textContent !== text) overlay.textContent = text;
   }
-
   function allCues() {
     const tracks = vid && vid.textTracks ? [...vid.textTracks] : [];
     const tr = tracks[subTrack] || tracks[0];
     return tr && tr.cues ? [...tr.cues] : [];
   }
-
   function searchSubs() {
     const q = (($("#subQ") || {}).value || "").trim().toLowerCase();
     const box = $("#subResults");
     if (!box) return;
-    const cues = allCues();
     box.innerHTML = "";
     if (!q) {
       box.hidden = true;
       return;
     }
-    const hits = cues.filter((c) => c.text.toLowerCase().includes(q)).slice(0, 80);
+    const hits = allCues().filter((c) => c.text.toLowerCase().includes(q)).slice(0, 60);
     box.hidden = false;
     if (!hits.length) {
-      box.innerHTML = '<div class="item"><span class="n muted">kuch nahi mila</span></div>';
+      box.appendChild(frag('<div class="item"><span class="n muted">—</span></div>'));
       return;
     }
     hits.forEach((c) => {
@@ -1048,88 +1050,82 @@
       box.appendChild(row);
     });
   }
-
   function copySubs() {
     const cues = allCues();
     if (!cues.length) return toast("Caption track nahi mila");
-    const txt = cues.map((c) => "[" + fmt(c.startTime) + "] " + c.text.replace(/<[^>]+>/g, "")).join("\n");
-    copy(txt);
+    copy(cues.map((c) => "[" + fmt(c.startTime) + "] " + c.text.replace(/<[^>]+>/g, "")).join("\n"));
   }
 
-  function copy(txt) {
+  /* ------------------------------------------------------------ fullscreen */
+  function enterFs() {
+    if (!vid) return;
+    view.fs = true;
+    applyFsLayout();
     try {
-      navigator.clipboard.writeText(txt).then(
-        () => toast("Copy ho gaya"),
-        () => toast("Copy fail — permission nahi mili")
-      );
-    } catch (e) {
-      toast("Copy fail");
-    }
+      const p = document.documentElement.requestFullscreen();
+      if (p && p.catch) p.catch(() => {});
+    } catch (e) {}
+    showDock(true);
   }
-
-  /* ---------------------------------------------------------------- view */
-  function applyView() {
-    if (!vid) return;
-    const parts = [];
-    if (view.mirror) parts.push("scaleX(-1)");
-    if (view.zoom !== 1) parts.push("scale(" + view.zoom + ")");
-    if (view.rot) parts.push("rotate(" + view.rot + "deg)");
-    // site ka original inline style wapas, phir apna layer lagao
-    if (viewOrig) vid.setAttribute("style", viewOrig);
-    else vid.removeAttribute("style");
-    if (parts.length) {
-      vid.style.transform = parts.join(" ");
-      vid.style.transformOrigin = "center center";
+  function exitFs() {
+    view.fs = false;
+    if (document.fullscreenElement) {
+      try {
+        document.exitFullscreen();
+      } catch (e) {}
     }
-    if (view.theatre) {
-      vid.style.setProperty("position", "fixed", "important");
-      vid.style.setProperty("inset", "0", "important");
-      vid.style.setProperty("width", "100vw", "important");
-      vid.style.setProperty("height", "100vh", "important");
-      vid.style.setProperty("z-index", "2147482900", "important");
-      vid.style.setProperty("object-fit", "contain", "important");
-      vid.style.setProperty("background", "#000", "important");
-    }
-    const dim = $(".dim");
-    if (dim) {
-      if (view.dim) {
-        const r = vid.getBoundingClientRect();
-        dim.style.left = r.left + "px";
-        dim.style.top = r.top + "px";
-        dim.style.width = r.width + "px";
-        dim.style.height = r.height + "px";
-        dim.hidden = false;
-      } else dim.hidden = true;
-    }
-    refresh();
+    resetFsLayout();
   }
-  function resetViewStyle() {
+  function applyFsLayout() {
+    if (!vid || !view.fs) return;
+    vid.style.setProperty("position", "fixed", "important");
+    vid.style.setProperty("inset", "0", "important");
+    vid.style.setProperty("width", "100vw", "important");
+    vid.style.setProperty("height", "100vh", "important");
+    vid.style.setProperty("z-index", "2147482000", "important");
+    vid.style.setProperty("object-fit", view.fit, "important");
+    vid.style.setProperty("background", "#000", "important");
+    vid.style.setProperty("transform", "none", "important");
+    topbar.classList.add("show");
+  }
+  function resetFsLayout() {
     if (!vid) return;
     if (viewOrig) vid.setAttribute("style", viewOrig);
     else vid.removeAttribute("style");
-    const dim = $(".dim");
-    if (dim) dim.hidden = true;
+    if (origFilter) vid.style.filter = origFilter;
+    if (brightness !== 1) setBrightness(brightness);
+    topbar.classList.remove("show");
   }
+  document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement && view.fs) {
+      view.fs = false;
+      resetFsLayout();
+    }
+  });
 
+  /* ------------------------------------------------------------------ PiP */
   async function togglePiP() {
     if (!vid) return;
     try {
-      if (document.pictureInPictureElement) await document.exitPictureInPicture();
-      else await vid.requestPictureInPicture();
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+        return;
+      }
+      if (document.pictureInPictureEnabled === false) {
+        toast("Is browser me PiP band hai");
+        return;
+      }
+      try {
+        vid.disablePictureInPicture = false;
+      } catch (e) {}
+      vid.removeAttribute("disablepictureinpicture");
+      await vid.requestPictureInPicture();
     } catch (e) {
-      toast("PiP is site par nahi chala: " + e.message);
-    }
-  }
-  function toggleFs() {
-    if (!vid) return;
-    if (document.fullscreenElement) document.exitFullscreen();
-    else {
-      const target = vid.parentElement || vid;
-      (target.requestFullscreen ? target.requestFullscreen() : vid.requestFullscreen()).catch?.(() => {});
+      toast("PiP nahi chala: " + (e && e.message ? e.message : e));
     }
   }
 
-  /* ----------------------------------------------------------- nav/notes */
+  /* ------------------------------------------------------------ nav/notes */
   function parseChapters() {
     const texts = [];
     const add = (t) => {
@@ -1140,7 +1136,7 @@
     const og = document.querySelector('meta[property="og:description"]');
     if (og) add(og.content);
     document
-      .querySelectorAll('[class*="description"],[id*="description"],#description,article,.article-body,[class*="caption"]')
+      .querySelectorAll('[class*="description"],[id*="description"],#description,article,.article-body')
       .forEach((n) => {
         if (n.innerText) add(n.innerText);
       });
@@ -1164,37 +1160,41 @@
     chapters = out;
     renderNav();
   }
-
   function renderNav() {
     const box = $("#chapList");
     const rInfo = $("#resumeInfo");
-    if (rInfo) rInfo.textContent = "Resume: " + (V.time ? fmt(V.time) : "abhi set nahi");
+    if (rInfo) rInfo.textContent = "Resume: " + (V.time ? fmt(V.time) : "—");
     if (!box) return;
     box.innerHTML = "";
-    const addRow = (t, label, sub) => {
+    const addRow = (t, label) => {
       const row = document.createElement("div");
       row.className = "item";
-      row.replaceChildren(frag('<span class="t">' + fmt(t) + '</span><span class="n"></span><span class="d"></span>'));
+      row.replaceChildren(frag('<span class="t">' + fmt(t) + '</span><span class="n"></span>'));
       row.querySelector(".n").textContent = label;
-      row.querySelector(".d").textContent = sub || "";
       row.addEventListener("click", () => {
         if (vid) vid.currentTime = t;
       });
       box.appendChild(row);
     };
-    (V.marks || []).forEach((m) => addRow(m.t, "★ " + m.name, "marker"));
-    chapters.forEach((c) => addRow(c.t, c.title, "chapter"));
-    if (!box.children.length) {
-      box.innerHTML = '<div class="item"><span class="n muted">koi chapter ya marker nahi — "Chapters dhoondo" dabao ya marker add karo</span></div>';
-    }
+    (V.marks || []).forEach((m) => addRow(m.t, "★ " + m.name));
+    chapters.forEach((c) => addRow(c.t, c.title));
+    if (!box.children.length) box.appendChild(frag('<div class="item"><span class="n muted">—</span></div>'));
   }
-
+  function addMark() {
+    if (!vid) return;
+    const inp = $("#markName");
+    const name = (inp && inp.value.trim()) || "Marker";
+    V.marks.push({ t: Math.floor(vid.currentTime), name });
+    if (inp) inp.value = "";
+    saveVideoData();
+    renderNav();
+  }
   function renderNotes() {
     const box = $("#noteList");
     if (!box) return;
     box.innerHTML = "";
     if (!V.notes || !V.notes.length) {
-      box.innerHTML = '<div class="item"><span class="n muted">abhi koi note nahi</span></div>';
+      box.appendChild(frag('<div class="item"><span class="n muted">—</span></div>'));
       return;
     }
     [...V.notes]
@@ -1202,13 +1202,13 @@
       .forEach((n, i) => {
         const row = document.createElement("div");
         row.className = "item";
-        row.replaceChildren(frag('<span class="t">' + fmt(n.t) + '</span><span class="n"></span><span class="d">del</span>'));
+        row.replaceChildren(frag('<span class="t">' + fmt(n.t) + '</span><span class="n"></span>'));
         row.querySelector(".n").textContent = n.text;
         row.querySelector(".n").addEventListener("click", () => {
           if (vid) vid.currentTime = n.t;
         });
-        row.querySelector(".d").addEventListener("click", (ev) => {
-          ev.stopPropagation();
+        row.addEventListener("contextmenu", (ev) => {
+          ev.preventDefault();
           V.notes.splice(i, 1);
           saveVideoData();
           renderNotes();
@@ -1216,10 +1216,19 @@
         box.appendChild(row);
       });
   }
-
+  function addNote() {
+    if (!vid) return;
+    const inp = $("#noteText");
+    const txt = (inp.value || "").trim();
+    if (!txt) return;
+    V.notes.push({ t: Math.floor(vid.currentTime), text: txt });
+    inp.value = "";
+    saveVideoData();
+    renderNotes();
+    toast("Note " + fmt(vid.currentTime));
+  }
   function exportNotes(kind) {
-    const title = (document.title || "video").slice(0, 60).replace(/[^\w\- ]+/g, "");
-    const base = title.trim() || "video";
+    const base = ((document.title || "video").slice(0, 60).replace(/[^\w\- ]+/g, "") || "video").trim();
     if (kind === "json") {
       download(
         new Blob([JSON.stringify({ url: location.href, title: document.title, notes: V.notes, marks: V.marks }, null, 2)], {
@@ -1247,13 +1256,12 @@
     if (!vid) return true;
     try {
       const src = vid.currentSrc || vid.src || "";
-      if (!/^https?:/i.test(src)) return true; // blob:/MSE — frames usually tainted
+      if (!/^https?:/i.test(src)) return true;
       return new URL(src).origin !== location.origin;
     } catch (e) {
       return true;
     }
   }
-
   function screenshot() {
     if (!vid) return;
     try {
@@ -1264,33 +1272,23 @@
       c.toBlob((b) => {
         if (!b) return toast("Screenshot fail");
         download(b, "frame-" + fmt(vid.currentTime).replace(/:/g, "-") + ".png");
-        toast("Screenshot save ho gaya");
+        toast("Screenshot save");
       }, "image/png");
     } catch (e) {
-      toast(
-        isCrossOriginMedia()
-          ? "Screenshot nahi ban sakta: is site par video doosre domain se aata hai, browser canvas block karta hai (CORS). Same-domain file par chalta hai."
-          : "Screenshot fail: " + e.message,
-        6000
-      );
+      toast(isCrossOriginMedia() ? "Screenshot block: video doosre domain se hai (CORS)" : "Screenshot fail: " + e.message);
     }
   }
-
   function sourceList() {
     if (!vid) return [];
     const out = [];
     vid.querySelectorAll("source").forEach((s) => {
       if (s.src) out.push({ url: s.src, label: s.getAttribute("label") || s.getAttribute("title") || s.type || "source" });
     });
-    if (vid.currentSrc && !out.some((o) => o.url === vid.currentSrc)) {
-      out.unshift({ url: vid.currentSrc, label: "current" });
-    }
+    if (vid.currentSrc && !out.some((o) => o.url === vid.currentSrc)) out.unshift({ url: vid.currentSrc, label: "current" });
     return out;
   }
-
   let qualityIdx = 0;
   let qualitySig = "";
-
   function buildQuality() {
     const sel = $("#quality");
     if (!sel) return;
@@ -1300,7 +1298,7 @@
         qualitySig = "none";
         sel.innerHTML = "";
         const o = document.createElement("option");
-        o.textContent = "stream (MSE) — badla nahi ja sakta";
+        o.textContent = "—";
         sel.appendChild(o);
       }
       sel.disabled = true;
@@ -1321,7 +1319,6 @@
     if (qualityIdx >= list.length) qualityIdx = 0;
     if (sel.value !== String(qualityIdx)) sel.value = String(qualityIdx);
   }
-
   function setQuality(i) {
     if (!vid) return;
     const list = sourceList();
@@ -1346,18 +1343,15 @@
       );
       toast("Source: " + s.label);
     } catch (e) {
-      toast("Source badal nahi paya: " + e.message);
+      toast("Source badal nahi paya");
     }
   }
-
   function downloadSource() {
     if (!vid) return;
     const list = sourceList();
     const picked = list[qualityIdx] || list[0];
     const src = (picked && picked.url) || vid.currentSrc || vid.src || "";
-    if (!/^https?:/i.test(src)) {
-      return toast("Yeh stream (blob/MSE) hai — seedha download nahi ho sakta");
-    }
+    if (!/^https?:/i.test(src)) return toast("Stream (blob/MSE) — download nahi ho sakta");
     const a = document.createElement("a");
     a.href = src;
     a.download = (document.title || "video").slice(0, 50).replace(/[^\w\- ]+/g, "") + ".mp4";
@@ -1366,19 +1360,15 @@
     document.documentElement.appendChild(a);
     a.click();
     a.remove();
-    toast("Download shuru — file browser ke downloads me");
   }
-
   function renderClip() {
     const info = $("#clipInfo");
     const btn = $("#clipRecBtn");
     if (!info) return;
-    const a = clip.a !== null ? fmt(clip.a) : "—";
-    const b = clip.b !== null ? fmt(clip.b) : "—";
-    info.textContent = "Clip: " + a + " → " + b + (clip.b !== null && clip.a !== null ? " (" + (clip.b - clip.a).toFixed(1) + "s)" : "");
-    if (btn) btn.textContent = clip.rec ? "Stop recording" : "Clip record (WebM)";
+    info.textContent =
+      "Clip: " + (clip.a !== null ? fmt(clip.a) : "—") + " → " + (clip.b !== null ? fmt(clip.b) : "—");
+    if (btn) btn.classList.toggle("on", !!clip.rec);
   }
-
   function startClip() {
     if (!vid) return;
     if (clip.a === null || clip.b === null || clip.b <= clip.a) return toast("Pehle start aur end set karo");
@@ -1388,72 +1378,53 @@
     } catch (e) {
       stream = null;
     }
-    if (!stream) return toast("Is browser me captureStream available nahi");
-    if (isCrossOriginMedia()) {
-      toast("Dhyan: video doosre domain se hai — recording kaali aa sakti hai ya fail ho sakti hai", 5000);
-    }
+    if (!stream) return toast("captureStream available nahi");
+    if (isCrossOriginMedia()) toast("Cross-origin video — recording kaali aa sakti hai");
     const types = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
     const mime = types.find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || "";
     try {
       clip.rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
     } catch (e) {
-      return toast("Recorder start nahi hua: " + e.message);
+      return toast("Recorder start nahi hua");
     }
     clip.chunks = [];
     clip.rec.ondataavailable = (e) => {
       if (e.data && e.data.size) clip.chunks.push(e.data);
     };
     clip.rec.onstop = () => {
-      const blob = new Blob(clip.chunks, { type: "video/webm" });
-      download(blob, "clip-" + fmt(clip.a).replace(/:/g, "-") + ".webm");
+      download(new Blob(clip.chunks, { type: "video/webm" }), "clip-" + fmt(clip.a).replace(/:/g, "-") + ".webm");
       clip.rec = null;
       renderClip();
-      toast("Clip save ho gaya");
+      toast("Clip save");
     };
     vid.currentTime = clip.a;
     vid.play().catch(() => {});
     clip.rec.start(1000);
     renderClip();
-    toast("Recording " + fmt(clip.a) + " se " + fmt(clip.b) + " tak");
   }
-
   function stopClip() {
     if (clip.rec && clip.rec.state !== "inactive") clip.rec.stop();
   }
 
-  /* --------------------------------------------------------------- refresh */
+  /* -------------------------------------------------------------- refresh */
   function updateTime() {
     if (!vid) return;
     const tCur = $("#tCur");
     const tDur = $("#tDur");
     const tLeft = $("#tLeft");
-    const seek = $("#seek");
     if (tCur) tCur.textContent = fmt(vid.currentTime);
     if (tDur) tDur.textContent = "/ " + fmt(vid.duration || 0);
     if (tLeft) tLeft.textContent = "-" + fmt((vid.duration || 0) - vid.currentTime);
-    if (seek && !seeking && vid.duration) seek.value = String(Math.round((vid.currentTime / vid.duration) * 1000));
   }
 
   function refresh() {
     if (!sh) return;
     const pb = $('[data-act="play"]');
-    if (pb) pb.classList.toggle("on", !!(vid && !vid.paused));
+    if (pb) pb.replaceChildren(frag(ic(vid && !vid.paused ? "pause" : "play")));
+    const spdLbl = $("#spdLbl");
+    if (spdLbl && vid) spdLbl.textContent = Number(vid.playbackRate.toFixed(2)) + "x";
     const lb = $('[data-act="loop"]');
     if (lb) lb.classList.toggle("on", !!(vid && vid.loop));
-    const spd = $("#spd");
-    if (spd && vid) {
-      const r = String(vid.playbackRate);
-      if ([...spd.options].some((o) => o.value === r)) spd.value = r;
-    }
-    syncVolumeUI();
-    const bv = $("#boostVal");
-    if (bv) bv.textContent = S.boost + "%";
-    const bl = $("#balVal");
-    if (bl) bl.textContent = Number(S.balance) === 0 ? "C" : (S.balance < 0 ? "L" : "R") + Math.abs(Math.round(S.balance * 100)) + "%";
-    const boost = $("#boost");
-    if (boost && document.activeElement !== boost) boost.value = String(S.boost);
-    const bal = $("#bal");
-    if (bal && document.activeElement !== bal) bal.value = String(S.balance);
     const sOn = $("#subToggleBtn");
     if (sOn) sOn.classList.toggle("on", !!S.subOn);
     const sNat = $("#subNativeBtn");
@@ -1474,16 +1445,8 @@
     if (so) so.value = String(S.subOffset);
     const sov = $("#subOffVal");
     if (sov) sov.textContent = (S.subOffset > 0 ? "+" : "") + Number(S.subOffset).toFixed(1) + "s";
-    const zm = $("#zoom");
-    if (zm) zm.value = String(view.zoom);
-    const zmv = $("#zoomVal");
-    if (zmv) zmv.textContent = view.zoom.toFixed(2) + "x";
-    const th = $('[data-act="theatre"]');
-    if (th) th.classList.toggle("on", view.theatre);
-    const dm = $('[data-act="dim"]');
-    if (dm) dm.classList.toggle("on", view.dim);
-    const mr = $('[data-act="mirror"]');
-    if (mr) mr.classList.toggle("on", view.mirror);
+    const gb = $("#gestBtn");
+    if (gb) gb.classList.toggle("on", !!S.gestures);
     buildQuality();
     renderAB();
     renderClip();
@@ -1491,84 +1454,11 @@
     updateTime();
   }
 
-  /* -------------------------------------------------- scrub preview thumb */
-  let previewToken = 0;
-
-  function ensurePreviewEl() {
-    if (preview.el) return preview.el;
-    const el = document.createElement("video");
-    el.muted = true;
-    el.preload = "auto";
-    el.playsInline = true;
-    el.style.cssText = "position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;";
-    el.addEventListener("seeked", drawPreview);
-    el.addEventListener("error", () => {
-      preview.ok = false;
-      toast("Thumbnail preview is site par nahi chala");
-    });
-    document.documentElement.appendChild(el);
-    preview.el = el;
-    preview.canvas = $(".thumb");
-    return el;
-  }
-
-  function drawPreview() {
-    const c = preview.canvas || $(".thumb");
-    if (!c || !preview.el || c.hidden) return;
-    const w = 160;
-    const h = Math.round((w * (preview.el.videoHeight || 9)) / (preview.el.videoWidth || 16)) || 90;
-    if (c.width !== w || c.height !== h) {
-      c.width = w;
-      c.height = h;
-      c.style.width = w + "px";
-      c.style.height = h + "px";
-    }
-    c.style.left = Math.round((preview.x || 0) - w / 2) + "px";
-    c.style.top = Math.round((preview.y || 0) - h - 8) + "px";
-    try {
-      const g = c.getContext("2d");
-      g.drawImage(preview.el, 0, 0, w, h);
-    } catch (e) {
-      preview.ok = false;
-      c.hidden = true;
-    }
-  }
-
-  function wireSeekPreview() {
-    const seek = $("#seek");
-    const c = $(".thumb");
-    if (!seek || !c) return;
-    seek.addEventListener("mousemove", (e) => {
-      if (!vid || !vid.duration || !preview.ok) return;
-      const el = ensurePreviewEl();
-      const src = vid.currentSrc || vid.src;
-      if (src && el.src !== src) el.src = src;
-      const r = seek.getBoundingClientRect();
-      const frac = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
-      const t = frac * vid.duration;
-      preview.x = e.clientX;
-      preview.y = r.top;
-      c.hidden = false;
-      const token = ++previewToken;
-      try {
-        if (Math.abs(el.currentTime - t) > 0.05) el.currentTime = t;
-      } catch (err) {}
-      // agar frame already wahi hai to turant draw karo
-      if (!el.seeking) drawPreview();
-      setTimeout(() => {
-        if (token === previewToken) drawPreview();
-      }, 120);
-    });
-    seek.addEventListener("mouseleave", () => {
-      c.hidden = true;
-    });
-  }
-
   function renderKeys() {
     const box = $("#keysList");
     if (!box) return;
     const labels = {
-      togglePanel: "Panel on/off",
+      togglePanel: "Panel",
       playPause: "Play / pause",
       back10: "10s peeche",
       fwd10: "10s aage",
@@ -1578,32 +1468,198 @@
       speedUp: "Speed zyada",
       mute: "Mute",
       fullscreen: "Fullscreen",
-      pip: "Picture-in-Picture",
+      pip: "PiP",
       markA: "A point",
       markB: "B point",
       screenshot: "Screenshot",
-      note: "Note add"
+      note: "Note"
     };
     box.innerHTML = "";
     Object.keys(labels).forEach((k) => {
       const row = document.createElement("div");
       row.className = "item";
-      row.innerHTML = '<span class="n"></span><span class="kbd"></span>';
+      row.replaceChildren(frag('<span class="n"></span><span class="kbd"></span>'));
       row.querySelector(".n").textContent = labels[k];
       row.querySelector(".kbd").textContent = S.shortcuts[k] || "—";
       box.appendChild(row);
     });
   }
 
-  function togglePanel(open) {
-    const p = $(".panel");
-    if (!p) return;
-    panelOpen = open === undefined ? p.hidden : !!open;
-    p.hidden = !panelOpen;
-    if (panelOpen) {
+  function toggleSheet(open) {
+    sheetOpen = open === undefined ? !sheetOpen : !!open;
+    sheet.classList.toggle("open", sheetOpen);
+    if (sheetOpen) {
       refresh();
-      buildTracks();
       applySubs();
+      showDock(true);
+    }
+  }
+
+  /* ------------------------------------------------------------- placement */
+  let lastRect = "";
+  function placeStage() {
+    if (!vid || !stage) return;
+    const r = vid.getBoundingClientRect();
+    const w = view.fs ? window.innerWidth : r.width;
+    const h = view.fs ? window.innerHeight : r.height;
+    const x = view.fs ? 0 : r.left;
+    const y = view.fs ? 0 : r.top;
+    if (w < 80 || h < 60) {
+      stage.style.display = "none";
+      return;
+    }
+    const visible = r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
+    stage.style.display = visible ? "block" : "none";
+    if (!visible) return;
+    const key = [x | 0, y | 0, w | 0, h | 0].join(",");
+    if (key === lastRect) return;
+    lastRect = key;
+    stage.style.left = x + "px";
+    stage.style.top = y + "px";
+    stage.style.width = w + "px";
+    stage.style.height = h + "px";
+  }
+
+  function showDock(on) {
+    if (!dock) return;
+    if (on) {
+      dock.classList.add("show");
+      if (view.fs) topbar.classList.add("show");
+      clearTimeout(dockTimer);
+      dockTimer = setTimeout(() => {
+        if (dockPinned || sheetOpen || !vid || vid.paused) return;
+        dock.classList.remove("show");
+        if (view.fs) topbar.classList.remove("show");
+      }, 2600);
+    } else {
+      dock.classList.remove("show");
+      if (view.fs) topbar.classList.remove("show");
+    }
+  }
+
+  /* ------------------------------------------------------------- gestures */
+  let g = null;
+  let lastTap = 0;
+  let lastTapX = 0;
+
+  function pointerInVideo(e) {
+    if (!vid) return false;
+    const r = vid.getBoundingClientRect();
+    return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+  }
+  function inOurUI(e) {
+    return e.composedPath().some((n) => n && n.classList && (n.classList.contains("layer") || n.classList.contains("btn")));
+  }
+  function isSiteControl(e) {
+    const t = e.target;
+    if (!t || !t.closest) return false;
+    if (t.closest("button,a,input,select,textarea,[role=button]")) return true;
+    if (vid && vid.controls) {
+      const r = vid.getBoundingClientRect();
+      if (e.clientY > r.bottom - 52) return true;
+    }
+    return false;
+  }
+
+  function onPointerDown(e) {
+    if (!S.gestures || !vid || e.button !== 0) return;
+    if (inOurUI(e) || !pointerInVideo(e) || isSiteControl(e)) return;
+    const r = vid.getBoundingClientRect();
+    g = {
+      x0: e.clientX,
+      y0: e.clientY,
+      t0: performance.now(),
+      rect: r,
+      mode: null,
+      startTime: vid.currentTime,
+      startVol: vid.volume,
+      startBright: brightness,
+      targetTime: vid.currentTime,
+      lp: 0,
+      speedBefore: vid.playbackRate
+    };
+    clearTimeout(g.lp);
+    g.lp = setTimeout(() => {
+      if (!g || g.mode) return;
+      g.mode = "speed";
+      vid.playbackRate = 2;
+      hud(ic("speed") + "<span>2x</span>");
+    }, 520);
+    showDock(true);
+  }
+
+  function onPointerMove(e) {
+    if (!g) {
+      if (vid && pointerInVideo(e) && !inOurUI(e)) showDock(true);
+      return;
+    }
+    if (!vid) return;
+    const dx = e.clientX - g.x0;
+    const dy = e.clientY - g.y0;
+    if (!g.mode) {
+      if (Math.hypot(dx, dy) < 14) return;
+      clearTimeout(g.lp);
+      const r = g.rect;
+      if (Math.abs(dx) > Math.abs(dy)) g.mode = "seek";
+      else g.mode = e.clientX < r.left + r.width / 2 ? "bright" : "vol";
+    }
+    e.preventDefault();
+    if (g.mode === "seek") {
+      const dur = vid.duration || 0;
+      const span = Math.min(120, Math.max(20, dur * 0.4));
+      const delta = (dx / g.rect.width) * span;
+      g.targetTime = clamp(g.startTime + delta, 0, dur || 1e9);
+      const sign = delta >= 0 ? "+" : "-";
+      hud(
+        ic(delta >= 0 ? "fwd" : "back") +
+          "<span>" +
+          sign +
+          Math.abs(Math.round(delta)) +
+          "s · " +
+          fmt(g.targetTime) +
+          "</span>"
+      );
+    } else if (g.mode === "bright") {
+      const v = clamp(g.startBright - (dy / g.rect.height) * 1.6, 0.2, 2.5);
+      setBrightness(v);
+      hud(ic("brightness") + "<span>" + Math.round(v * 100) + "%</span>");
+    } else if (g.mode === "vol") {
+      const v = clamp(g.startVol - (dy / g.rect.height) * 1.3, 0, 1);
+      vid.muted = false;
+      vid.volume = v;
+      hud(ic("volume") + "<span>" + Math.round(v * 100) + "%</span>");
+    }
+  }
+
+  function onPointerUp(e) {
+    if (!g) return;
+    clearTimeout(g.lp);
+    const gs = g;
+    g = null;
+    if (!vid) return;
+    if (gs.mode === "seek") {
+      vid.currentTime = gs.targetTime;
+      return;
+    }
+    if (gs.mode === "speed") {
+      vid.playbackRate = gs.speedBefore;
+      return;
+    }
+    if (gs.mode) return;
+    const dt = performance.now() - gs.t0;
+    if (dt > 400) return;
+    const now = performance.now();
+    if (now - lastTap < 340 && Math.abs(e.clientX - lastTapX) < 60) {
+      lastTap = 0;
+      const r = gs.rect;
+      const dir = e.clientX < r.left + r.width / 2 ? -1 : 1;
+      const step = 10;
+      vid.currentTime = clamp(vid.currentTime + dir * step, 0, vid.duration || 1e9);
+      hud(ic(dir > 0 ? "fwd" : "back") + "<span>" + (dir > 0 ? "+" : "-") + step + "s</span>");
+    } else {
+      lastTap = now;
+      lastTapX = e.clientX;
+      showDock(true);
     }
   }
 
@@ -1621,19 +1677,15 @@
     if (e.metaKey !== needMeta) return false;
     if (needShift !== e.shiftKey && key.length > 1) return false;
     const k = (e.key || "").toLowerCase();
-    return k === key || e.code.toLowerCase() === "key" + key;
+    return k === key || (e.code || "").toLowerCase() === "key" + key;
   }
-
   function isTyping(e) {
-    // shadow DOM ke andar ka event document par retarget hoke host div ban jaata hai,
-    // isliye asli element composedPath se lo
     const path = e.composedPath ? e.composedPath() : [];
     const t = path[0] || e.target;
     if (!t || !t.tagName) return false;
     const tag = t.tagName.toLowerCase();
     return tag === "input" || tag === "textarea" || tag === "select" || !!t.isContentEditable;
   }
-
   function onKey(e) {
     if (isTyping(e)) return;
     const sc = S.shortcuts || {};
@@ -1660,7 +1712,7 @@
       e.stopPropagation();
       switch (name) {
         case "togglePanel":
-          togglePanel();
+          toggleSheet();
           break;
         case "playPause":
           togglePlay();
@@ -1685,10 +1737,9 @@
           break;
         case "mute":
           if (vid) vid.muted = !vid.muted;
-          syncVolumeUI();
           break;
         case "fullscreen":
-          toggleFs();
+          view.fs ? exitFs() : enterFs();
           break;
         case "pip":
           togglePiP();
@@ -1703,10 +1754,10 @@
           screenshot();
           break;
         case "note":
-          togglePanel(true);
-          tab = "notes";
-          $$(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === "notes"));
-          $$(".sec").forEach((s) => s.classList.toggle("on", s.dataset.sec === "notes"));
+          toggleSheet(true);
+          sheetTab = "notes";
+          $$(".tabs [data-tab]").forEach((b) => b.classList.toggle("on", b.dataset.tab === "notes"));
+          $$(".sheet section").forEach((s) => (s.hidden = s.dataset.sec !== "notes"));
           const nt = $("#noteText");
           if (nt) nt.focus();
           break;
@@ -1720,49 +1771,54 @@
   /* ----------------------------------------------------------------- loop */
   function tick(ts) {
     rafId = requestAnimationFrame(tick);
-    if (ts - lastTick < 120) return;
+    if (ts - lastTick < 100) return;
     lastTick = ts;
     if (!vid) return;
-    if (panelOpen) updateTime();
+    placeStage();
+    if (sheetOpen) updateTime();
     if (S.subOn && !S.subNative) tickCaptions();
-    if (view.dim) applyDimBox();
-    if (ab.a !== null && ab.b !== null && vid.currentTime >= ab.b - 0.03) {
-      vid.currentTime = ab.a;
-    }
+    if (ab.a !== null && ab.b !== null && vid.currentTime >= ab.b - 0.03) vid.currentTime = ab.a;
     if (clip.rec && clip.b !== null && vid.currentTime >= clip.b) stopClip();
     if (!vid.paused && Date.now() - lastSave > 5000) {
       lastSave = Date.now();
       V.time = vid.currentTime;
       saveVideoData();
     }
+    const pb = $('[data-act="play"]');
+    if (pb && vid) {
+      const want = vid.paused ? "play" : "pause";
+      if (pb.dataset.state !== want) {
+        pb.dataset.state = want;
+        pb.replaceChildren(frag(ic(want)));
+      }
+    }
   }
 
-  function applyDimBox() {
-    const dim = $(".dim");
-    if (!dim || dim.hidden || !vid) return;
-    const r = vid.getBoundingClientRect();
-    dim.style.left = r.left + "px";
-    dim.style.top = r.top + "px";
-    dim.style.width = r.width + "px";
-    dim.style.height = r.height + "px";
-  }
-
-  /* ------------------------------------------------------------- observers */
+  /* ------------------------------------------------------------- watchers */
   function watchVideos() {
     const tryAttach = () => {
-      const v = findVideo();
-      if (v && v !== vid) attach(v);
+      try {
+        const v = findVideo();
+        if (v && v !== vid) attach(v);
+      } catch (err) {
+        console.warn("VPA attach error", err);
+      }
     };
     tryAttach();
     const mo = new MutationObserver(() => {
       clearTimeout(watchVideos._t);
       watchVideos._t = setTimeout(tryAttach, 700);
     });
-    mo.observe(document.documentElement, { childList: true, subtree: true });
-    setInterval(tryAttach, 3000);
-    window.addEventListener("resize", () => {
-      if (view.dim) applyDimBox();
-    });
+    try {
+      mo.observe(document.documentElement, { childList: true, subtree: true });
+    } catch (e) {}
+    setInterval(tryAttach, 2500);
+    window.addEventListener("resize", () => (lastRect = ""));
+    window.addEventListener("scroll", () => (lastRect = ""), true);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("pointermove", onPointerMove, true);
+    document.addEventListener("pointerup", onPointerUp, true);
+    document.addEventListener("pointercancel", () => (g = null), true);
   }
 
   /* ------------------------------------------------------------------ init */
@@ -1770,11 +1826,9 @@
     await loadSettings();
     const siteOff = S.sites && S.sites[location.origin] === false;
     if (!S.enabled || siteOff) return;
-    buildPanel();
-    renderKeys();
+    buildUI();
     refresh();
     watchVideos();
-    wireSeekPreview();
     document.addEventListener("keydown", onKey, true);
     requestAnimationFrame(tick);
     try {
@@ -1789,8 +1843,8 @@
     try {
       api.runtime.onMessage.addListener((msg, sender, reply) => {
         if (msg && msg.type === "vpa:toggle") {
-          togglePanel();
-          reply({ ok: true, open: panelOpen, videos: document.querySelectorAll("video").length });
+          toggleSheet();
+          reply({ ok: true, open: sheetOpen, videos: document.querySelectorAll("video").length });
         } else if (msg && msg.type === "vpa:status") {
           reply({ ok: true, videos: document.querySelectorAll("video").length, version: VERSION });
         }
