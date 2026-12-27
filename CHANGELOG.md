@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.5.1 — 2026-12-26
+
+- **Fix: audio-only khud se on ho jaata tha.** Placeholder card par CSS me `display: flex` tha jo
+  HTML ke `hidden` attribute ko override kar deta tha — isliye card hamesha video ke upar dikhta tha
+  aur lagta tha ki sirf audio chal raha hai. Ab `.audioph[hidden] { display: none !important; }`.
+- Placeholder card me ab **"Video wapas dikhao"** button hai (audio pill ka ✕ bhi kaam karta hai).
+- Default: video normal chalta hai; audio-only sirf user ke headphones button dabane par.
+
+
 ## 2.5.0 — 2026-12-26
 
 - **Icon = action.** Mini player ke beech wala button ab wahi dikhata hai jo click se hoga:

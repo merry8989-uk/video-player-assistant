@@ -10,7 +10,7 @@
   window.__VPA_ACTIVE__ = true;
 
   const api = typeof browser !== "undefined" ? browser : chrome;
-  const VERSION = "2.5.0";
+  const VERSION = "2.5.1";
 
   const DEFAULTS = {
     enabled: true,
@@ -399,7 +399,15 @@
     background: radial-gradient(circle at 50% 45%, #1b2333 0%, #0b0e14 70%); color: #e8ecf3;
     text-align: center; padding: 10px;
   }
+  .audioph[hidden] { display: none !important; }
   .audioph svg { width: 34px; height: 34px; color: #5b93ff; }
+  .audioph .aph-btn {
+    pointer-events: auto; margin-top: 8px; display: inline-flex; align-items: center; gap: 6px;
+    padding: 6px 12px; border-radius: 999px; border: 1px solid rgba(255,255,255,.2);
+    background: rgba(255,255,255,.08); color: #e8ecf3; cursor: pointer; font-size: 12px;
+  }
+  .audioph .aph-btn:hover { background: rgba(255,255,255,.16); }
+  .audioph .aph-btn svg { width: 15px; height: 15px; color: #e8ecf3; }
   .audioph .aph-title { font-size: 14px; font-weight: 600; max-width: 80%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .audioph .aph-sub { font-size: 11px; color: #9aa5b5; }
   .audiopill svg { width: 18px; height: 18px; }
@@ -434,6 +442,7 @@
             <span>${ic("headphones")}</span>
             <span class="aph-title" id="aphTitle"></span>
             <span class="aph-sub">Sirf audio chal raha hai</span>
+            <button class="aph-btn" data-act="apClose">${ic("play")} Video wapas dikhao</button>
           </div>
           <div class="hud"></div>
           <div class="caption" hidden></div>
