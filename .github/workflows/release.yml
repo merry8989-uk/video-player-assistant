@@ -1,0 +1,70 @@
+name: Release add-on
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Read version from manifest
+        id: ver
+        run: echo "version=$(node -p "require('./manifest.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Build unsigned xpi + source zip
+        run: |
+          V="${{ steps.ver.outputs.version }}"
+          zip -r -FS "video-player-assistant-$V.xpi" . -x ".git/*" -x ".github/*" -x "*.DS_Store"
+          zip -r -FS "video-player-assistant-$V-source.zip" . -x ".git/*" -x ".github/*" -x "*.DS_Store"
+
+      - name: Sign with AMO (unlisted)
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          npx --yes web-ext@8 sign --channel=unlisted --source-dir . --artifacts-dir signed
+
+      - name: Create GitHub release with signed xpi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V="${{ steps.ver.outputs.version }}"
+          gh release create "v$V" signed/*.xpi "video-player-assistant-$V-source.zip" \
+            --title "v$V" --generate-notes
+
+      - name: Update updates.json with signed xpi hash
+        env:
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          XPI=$(ls signed/*.xpi | head -1)
+          HASH=$(sha256sum "$XPI" | cut -d' ' -f1)
+          export XPI HASH
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const p = "updates.json";
+            const d = JSON.parse(fs.readFileSync(p, "utf8"));
+            const id = "video-player-assistant@merry8989.dev";
+            d.addons[id].updates = [{
+              version: process.env.V,
+              update_link: "https://github.com/merry8989-uk/video-player-assistant/releases/download/v" + process.env.V + "/" + path.basename(process.env.XPI),
+              update_hash: "sha256:" + process.env.HASH
+            }];
+            fs.writeFileSync(p, JSON.stringify(d, null, 2) + "\n");
+          '
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add updates.json
+          git commit -m "chore: updates.json for v$V" || true
+          git push origin HEAD:main
