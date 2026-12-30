@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.5.3 — 2026-12-31
+
+- **`update_url` manifest se hataya** — AMO-hosted add-on ke liye allowed nahi tha
+  ("update_url is not allowed for Mozilla-hosted add-ons"). Ab update AMO khud deta hai.
+- **`strict_min_version` 140 → 142** — `data_collection_permissions` Firefox for Android 142 me
+  aaya, 140 par AMO warning deta tha. Ab wo warning bhi nahi.
+- `updates.json` aur workflow ka usse juda step hataya (AMO listing me zaroorat nahi).
+
+
 ## 2.5.1 — 2026-12-26
 
 - **Fix: audio-only khud se on ho jaata tha.** Placeholder card par CSS me `display: flex` tha jo
